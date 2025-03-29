@@ -33,6 +33,18 @@ export const GALLERY_SORT_NEWEST_FIRST = true;
 /* @tweakable Allow users to like songs in gallery */
 export const GALLERY_ENABLE_LIKES = true;
 
+/* @tweakable Whether users can only like each song once */
+export const GALLERY_LIKES_ONCE_PER_USER = true;
+
+/* @tweakable Enable detailed song view when clicked */
+export const GALLERY_ENABLE_DETAILED_VIEW = true;
+
+/* @tweakable Height of the detailed view modal (in px) */
+export const DETAILED_VIEW_HEIGHT = 500;
+
+/* @tweakable Width of the detailed view modal (in px) */
+export const DETAILED_VIEW_WIDTH = 600;
+
 /* @tweakable Whether to store task data when tasks are submitted */
 export const ENABLE_TASK_STORAGE = true;
 
@@ -41,15 +53,3 @@ export const MAX_TASK_STORAGE = 50;
 
 /* @tweakable Default tags to use if no tags are provided */
 export const DEFAULT_TAGS = ["sonauto", "ai-generated"];
-
-/* @tweakable Show additional metadata fields in song cards */
-export const SHOW_SONG_DETAILS = true;
-
-/* @tweakable Maximum length for displayed lyrics preview */
-export const LYRICS_PREVIEW_LENGTH = 100;
-
-/* @tweakable Enable download buttons on song cards */
-export const ENABLE_SONG_DOWNLOADS = true;
-
-/* @tweakable Show prompt strength in song details */
-export const SHOW_PROMPT_STRENGTH = true;
