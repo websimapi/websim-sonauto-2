@@ -2,7 +2,8 @@ import { API_BASE_URL, DEFAULT_PROMPT_STRENGTH, WEBSOCKET_URL, STATUS_POLL_INTER
 import { io } from "socket.io-client";
 // Use named import for JSZip as it doesn't have a default export
 import * as JSZip from 'jszip';
-import { saveAs } from 'file-saver';
+// Use namespace import for file-saver as it might not export 'saveAs' directly in all module contexts
+import * as FileSaver from 'file-saver';
 
 // --- Websim Database ---
 const room = new WebsimSocket();
@@ -707,6 +708,8 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 SONAUTO_API_BASE = "https://api.sonauto.ai/v1"
 # Read poll interval from environment or use default from config.js
 STATUS_POLL_INTERVAL_SECONDS = int(os.environ.get('STATUS_POLL_INTERVAL', 5000)) / 1000.0
+# @tweakable Max consecutive errors before stopping status poll for a task in backend
+MAX_POLLING_ERRORS = 3
 
 # Store active status polling threads: {client_sid: {task_id: thread_object}}
 active_status_polls = {}
@@ -765,7 +768,7 @@ def poll_status_task(sid, api_key, task_id):
     logging.info(f"[SID: {sid}] Starting status polling for task: {task_id}")
     last_status = None
     consecutive_errors = 0
-    max_errors = 3 # Stop polling after this many consecutive errors
+    # Use MAX_POLLING_ERRORS defined above
 
     while True:
         # Check if this task should still be polled for this client
@@ -793,8 +796,8 @@ def poll_status_task(sid, api_key, task_id):
                 'context': 'status_polling',
                 'taskId': task_id
             }, to=sid)
-            if consecutive_errors >= max_errors:
-                logging.warning(f"[SID: {sid}] Stopping polling for task {task_id} due to {max_errors} consecutive errors.")
+            if consecutive_errors >= MAX_POLLING_ERRORS:
+                logging.warning(f"[SID: {sid}] Stopping polling for task {task_id} due to {MAX_POLLING_ERRORS} consecutive errors.")
                 break # Stop polling after too many errors
             time.sleep(STATUS_POLL_INTERVAL_SECONDS * 2) # Wait longer after error
             continue # Try again after delay
@@ -913,7 +916,7 @@ def handle_submit_task(data):
         }, to=sid)
         // Automatically start status polling if task_id received
         if (response_data.get('task_id')):
-            # Pass SID override because flask_request context isn't available here
+            // Pass SID override because flask_request context isn't available here
             handle_get_status({'apiKey': api_key, 'taskId': response_data['task_id']}, sid_override=sid)
     else:
         logging.error(f"[SID: {sid}] Task submission failed for type {task_type}. Status: {status_code}, Response: {response_data}")
@@ -1042,6 +1045,7 @@ This Python Flask server acts as a proxy between the frontend UI and the officia
 *   Handles Base64 audio uploads for Extend/Inpaint via WebSocket messages.
 *   Includes a simple HTTP endpoint \`/\` for health checks.
 *   Provides a downloadable .zip package for easy setup.
+*   Configurable polling interval and error thresholds.
 
 ## Setup
 
@@ -1064,6 +1068,8 @@ python app.py
 
 By default, the server will run on \`http://0.0.0.0:5000\`. It listens on \`0.0.0.0\` so it can be accessed from other devices on your local network. The server handles both standard HTTP requests (like the root path \`/\`) and WebSocket connections.
 
+You can optionally set the \`STATUS_POLL_INTERVAL\` environment variable (in milliseconds) to change the backend polling frequency (default is 5000).
+
 ## Frontend Configuration
 
 1.  Make sure the frontend code (HTML/CSS/JS) is served (e.g., using a simple HTTP server, or just opening \`index.html\` might work depending on browser security settings).
@@ -1085,7 +1091,8 @@ This proxy server expects the Sonauto API key to be sent with each WebSocket mes
         downloadBackendButton.textContent = "Generating Zip...";
         downloadBackendButton.disabled = true;
         const content = await zip.generateAsync({ type: "blob" });
-        saveAs(content, "sonauto_backend_proxy_websocket.zip");
+        // Use FileSaver via namespace import
+        FileSaver.saveAs(content, "sonauto_backend_proxy_websocket.zip");
     } catch (error) {
         console.error("Error generating zip file:", error);
         alert("Failed to generate backend zip file.");
