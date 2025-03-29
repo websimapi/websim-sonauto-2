@@ -473,3 +473,53 @@ audio {
     margin: 15px 0;
     border-left: 3px solid #5a4fcf;
 }
+
+.song-details-status-history {
+    max-height: 150px;
+    overflow-y: auto;
+    border: 1px solid #eee;
+    border-radius: 4px;
+    margin-top: 10px;
+}
+
+.status-item {
+    padding: 6px 10px;
+    border-bottom: 1px solid #f0f0f0;
+    display: flex;
+    justify-content: space-between;
+}
+
+.status-item:last-child {
+    border-bottom: none;
+}
+
+.status-timestamp {
+    font-size: 0.85em;
+    color: #777;
+}
+
+.status-text {
+    font-weight: bold;
+}
+
+.status-item.status-RECEIVED { background-color: #e0e0e0; }
+.status-item.status-PROMPT { background-color: #fff3cd; }
+.status-item.status-TASK_SENT { background-color: #cce5ff; }
+.status-item.status-GENERATE_TASK_STARTED { background-color: #d4edda; }
+.status-item.status-LOADING_SOURCE { background-color: #f8d7da; }
+.status-item.status-BEGINNING_GENERATION { background-color: #d1ecf1; }
+.status-item.status-GENERATING { background-color: #e2e3e5; }
+.status-item.status-DECOMPRESSING { background-color: #d6d8db; }
+.status-item.status-SAVING { background-color: #c3e6cb; }
+.status-item.status-SUCCESS { background-color: #a3cfbb; }
+.status-item.status-FAILURE { background-color: #f5c6cb; color: #721c24;}
+
+.song-details-prompt-data {
+    background-color: #f5f5f5;
+    padding: 10px;
+    border-radius: 4px;
+    max-height: 200px;
+    overflow-y: auto;
+    font-family: monospace;
+    font-size: 0.9em;
+}

@@ -8,18 +8,10 @@ export const API_BASE_URL = "http://127.0.0.1:5000"; // Default to local proxy H
 /* @tweakable WebSocket URL for real-time communication with the backend proxy */
 export const WEBSOCKET_URL = "ws://127.0.0.1:5000"; // Default to local proxy WebSocket URL
 
-/* @tweakable Whether to automatically subscribe to status updates when a task is created */
-export const AUTO_SUBSCRIBE_TO_STATUS = true;
-
-/* @tweakable How long to wait before retrying a failed socket connection (in ms) */
-export const SOCKET_RECONNECT_DELAY = 3000;
-
-/* @tweakable Maximum number of retry attempts for socket connection */
-export const SOCKET_MAX_RETRY_ATTEMPTS = 5;
-
 /* @tweakable Default value for prompt_strength parameter */
 export const DEFAULT_PROMPT_STRENGTH = 2.3;
 
+// Add other tweakable constants as needed
 /* @tweakable Default number of songs to generate */
 export const DEFAULT_NUM_SONGS = 1;
 
@@ -28,15 +20,6 @@ export const DEFAULT_OUTPUT_FORMAT = 'ogg';
 
 /* @tweakable Polling interval in milliseconds used by the *backend* to check Sonauto task status */
 export const STATUS_POLL_INTERVAL = 5000; // 5 seconds - Note: This now primarily affects the backend polling
-
-/* @tweakable Maximum number of consecutive status polling errors before stopping */
-export const MAX_STATUS_POLLING_ERRORS = 3;
-
-/* @tweakable Number of task IDs to remember in recent tasks list */
-export const RECENT_TASKS_HISTORY = 10;
-
-/* @tweakable Whether to auto-retry connection on failure */
-export const AUTO_RETRY_CONNECTION = true;
 
 /* @tweakable Title to display for the gallery section */
 export const GALLERY_TITLE = "Sonauto Generated Music Gallery";
@@ -106,3 +89,18 @@ export const ATTRIBUTION_PADDING = "8px 15px";
 
 /* @tweakable Attribution link border radius (in px) */
 export const ATTRIBUTION_BORDER_RADIUS = 4;
+
+/* @tweakable Whether to automatically subscribe to status updates when a task is created */
+export const AUTO_SUBSCRIBE_STATUS = true;
+
+/* @tweakable Whether to store status updates in the database */
+export const STORE_STATUS_HISTORY = true;
+
+/* @tweakable Maximum number of status entries to store per song */
+export const MAX_STATUS_HISTORY = 20;
+
+/* @tweakable Whether to store prompt data with songs */
+export const STORE_PROMPT_DATA = true;
+
+/* @tweakable What prompt data to include in database entries */
+export const PROMPT_DATA_FIELDS = ["tags", "prompt", "lyrics", "instrumental", "prompt_strength", "seed"];

@@ -1,27 +1,9 @@
-import { API_BASE_URL, DEFAULT_PROMPT_STRENGTH, WEBSOCKET_URL, STATUS_POLL_INTERVAL, DEFAULT_NUM_SONGS, DEFAULT_OUTPUT_FORMAT, GALLERY_TITLE, GALLERY_MAX_DISPLAY, GALLERY_SORT_NEWEST_FIRST, GALLERY_ENABLE_LIKES, GALLERY_LIKES_ONCE_PER_USER, GALLERY_ENABLE_DETAILED_VIEW, DETAILED_VIEW_HEIGHT, DETAILED_VIEW_WIDTH, ATTRIBUTION_TEXT, ATTRIBUTION_BACKGROUND_COLOR, ATTRIBUTION_TEXT_COLOR, ATTRIBUTION_FONT_SIZE, ATTRIBUTION_PADDING, ATTRIBUTION_BORDER_RADIUS } from './config.js';
+import { API_BASE_URL, DEFAULT_PROMPT_STRENGTH, WEBSOCKET_URL, STATUS_POLL_INTERVAL, DEFAULT_NUM_SONGS, DEFAULT_OUTPUT_FORMAT, GALLERY_TITLE, GALLERY_MAX_DISPLAY, GALLERY_SORT_NEWEST_FIRST, GALLERY_ENABLE_LIKES, GALLERY_LIKES_ONCE_PER_USER, GALLERY_ENABLE_DETAILED_VIEW, DETAILED_VIEW_HEIGHT, DETAILED_VIEW_WIDTH, ATTRIBUTION_TEXT, ATTRIBUTION_BACKGROUND_COLOR, ATTRIBUTION_TEXT_COLOR, ATTRIBUTION_FONT_SIZE, ATTRIBUTION_PADDING, ATTRIBUTION_BORDER_RADIUS, AUTO_SUBSCRIBE_STATUS, STORE_STATUS_HISTORY, MAX_STATUS_HISTORY, STORE_PROMPT_DATA, PROMPT_DATA_FIELDS } from './config.js';
 import { io } from "socket.io-client";
 
 // --- Socket.IO Connection ---
 let socket; // Declare socket variable
 let room; // WebsimSocket for database records
-
-/* @tweakable Whether to automatically subscribe to status updates when a task is created */
-const AUTO_SUBSCRIBE_TO_STATUS = true;
-
-/* @tweakable How long to wait before retrying a failed socket connection (in ms) */
-const SOCKET_RECONNECT_DELAY = 3000;
-
-/* @tweakable Maximum number of retry attempts for socket connection */
-const SOCKET_MAX_RETRY_ATTEMPTS = 5;
-
-/* @tweakable Maximum number of consecutive status polling errors before stopping */
-const MAX_STATUS_POLLING_ERRORS = 3;
-
-/* @tweakable Number of task IDs to remember in recent tasks list */
-const RECENT_TASKS_HISTORY = 10;
-
-// Track recent task IDs for quick access
-let recentTaskIds = [];
 
 // --- DOM Elements ---
 const apiKeyInput = document.getElementById('api-key');
@@ -189,7 +171,39 @@ function showSongDetails(song) {
         lyricsSection = `
             <div class="song-details-section">
                 <h3>Lyrics</h3>
-                <div class="song-details-lyrics">${song.lyrics}</div>
+                <div class="song-details-lyrics">${song.lyrics.replace(/\n/g, '<br>')}</div>
+            </div>
+        `;
+    }
+    
+    // Create status history section if exists
+    let statusHistorySection = '';
+    if (song.status_history && song.status_history.length > 0) {
+        let statusHtml = '<div class="song-details-status-history">';
+        song.status_history.forEach(status => {
+            const timestamp = new Date(status.timestamp).toLocaleString();
+            statusHtml += `<div class="status-item status-${status.status.replace(/ /g, '_')}">
+                <span class="status-timestamp">${timestamp}</span>
+                <span class="status-text">${status.status}</span>
+            </div>`;
+        });
+        statusHtml += '</div>';
+        
+        statusHistorySection = `
+            <div class="song-details-section">
+                <h3>Generation History</h3>
+                ${statusHtml}
+            </div>
+        `;
+    }
+    
+    // Create prompt data section if exists
+    let promptDataSection = '';
+    if (song.prompt_data && Object.keys(song.prompt_data).length > 0) {
+        promptDataSection = `
+            <div class="song-details-section">
+                <h3>Generation Parameters</h3>
+                <pre class="song-details-prompt-data">${JSON.stringify(song.prompt_data, null, 2)}</pre>
             </div>
         `;
     }
@@ -204,6 +218,8 @@ function showSongDetails(song) {
             ${tagsHtml}
         </div>
         ${lyricsSection}
+        ${statusHistorySection}
+        ${promptDataSection}
         <div class="song-details-section">
             <h3>Task ID</h3>
             <code>${song.task_id || 'Not available'}</code>
@@ -390,13 +406,10 @@ async function saveSongToDatabase(songData) {
             tags: songData.tags || [],
             prompt: songData.prompt || '',
             lyrics: songData.lyrics || '',
-            instrumental: songData.instrumental || false,
-            prompt_strength: songData.prompt_strength || DEFAULT_PROMPT_STRENGTH,
-            seed: songData.seed || null,
-            output_format: songData.output_format || DEFAULT_OUTPUT_FORMAT,
             likes: 0,
             task_id: songData.task_id,
-            requestType: songData.requestType || 'generate'
+            status_history: songData.status_history || [],
+            prompt_data: songData.prompt_data || {}
         });
         
         console.log('Saved song to database:', song);
@@ -422,11 +435,7 @@ function setupWebSocket() {
 
     socket.on('connect', () => {
         console.log('WebSocket connected successfully. ID:', socket.id);
-        // Check if there's a pending task that needs status updates
-        const currentTaskId = statusTaskIdInput.value;
-        if (currentTaskId && AUTO_SUBSCRIBE_TO_STATUS) {
-            requestStatusUpdates(currentTaskId);
-        }
+        // Maybe update UI to show connected status
     });
 
     socket.on('disconnect', (reason) => {
@@ -438,23 +447,7 @@ function setupWebSocket() {
     socket.on('connect_error', (error) => {
         console.error('WebSocket connection error:', error);
         displayError(generateResponseOutput, { message: `WebSocket connection failed: ${error.message}. Ensure the backend proxy is running and accessible at ${WEBSOCKET_URL}. Check browser console for details.`});
-        
-        /* @tweakable Whether to auto-retry connection on failure */
-        const AUTO_RETRY_CONNECTION = true;
-        
-        if (AUTO_RETRY_CONNECTION) {
-            let retryCount = 0;
-            const reconnectInterval = setInterval(() => {
-                retryCount++;
-                if (retryCount > SOCKET_MAX_RETRY_ATTEMPTS) {
-                    clearInterval(reconnectInterval);
-                    console.log(`Stopped retrying after ${SOCKET_MAX_RETRY_ATTEMPTS} attempts`);
-                    return;
-                }
-                console.log(`Attempting to reconnect (${retryCount}/${SOCKET_MAX_RETRY_ATTEMPTS})...`);
-                socket.connect();
-            }, SOCKET_RECONNECT_DELAY);
-        }
+        // Display error prominently, maybe disable forms
     });
 
     // --- Generic Response/Error Handling ---
@@ -474,8 +467,8 @@ function setupWebSocket() {
             storeTaskData(data.response.task_id, data.requestType, data.payload || {});
             
             statusTaskIdInput.value = data.response.task_id;
-            // Always automatically request status updates for this new task
-            if (AUTO_SUBSCRIBE_TO_STATUS) {
+            // Automatically request status updates for this new task if enabled
+            if (AUTO_SUBSCRIBE_STATUS) {
                 requestStatusUpdates(data.response.task_id);
             }
         }
@@ -490,6 +483,11 @@ function setupWebSocket() {
             updateStatusDisplay(data.statusData); // Update the history/links part
         } else {
             console.log(`Status update for ${data.taskId} ignored, currently viewing ${currentTaskIdInForm}`);
+        }
+        
+        // Store status update in task data if enabled
+        if (STORE_STATUS_HISTORY && data.taskId) {
+            storeStatusUpdate(data.taskId, data.statusData);
         }
     });
 
@@ -519,18 +517,19 @@ function setupWebSocket() {
 // Store task data to reference later when saving songs
 const taskData = {};
 
-/* @tweakable Whether to store task data when tasks are submitted */
-export const ENABLE_TASK_STORAGE = true;
-
-/* @tweakable Maximum number of task data entries to keep in memory */
-export const MAX_TASK_STORAGE = 50;
-
-/* @tweakable Default tags to use if no tags are provided */
-export const DEFAULT_TAGS = ["sonauto", "ai-generated"];
-
-// Function to store task tags when a task is submitted
+// Function to store task data when a task is submitted
 function storeTaskData(taskId, type, payload) {
     if (!ENABLE_TASK_STORAGE) return;
+    
+    // Create a copy of the prompt data fields specified in config
+    const promptData = {};
+    if (STORE_PROMPT_DATA) {
+        for (const field of PROMPT_DATA_FIELDS) {
+            if (payload[field] !== undefined) {
+                promptData[field] = payload[field];
+            }
+        }
+    }
     
     // Safely access payload properties with fallbacks
     taskData[taskId] = {
@@ -538,11 +537,8 @@ function storeTaskData(taskId, type, payload) {
         tags: payload.tags || DEFAULT_TAGS,
         prompt: payload.prompt || '',
         lyrics: payload.lyrics || '',
-        instrumental: payload.instrumental || false,
-        prompt_strength: payload.prompt_strength || DEFAULT_PROMPT_STRENGTH,
-        seed: payload.seed || null,
-        output_format: payload.output_format || DEFAULT_OUTPUT_FORMAT,
-        requestTime: new Date().toISOString()
+        status_history: [], // Initialize empty status history
+        prompt_data: promptData // Store prompt data
     };
     
     // Limit storage size by removing oldest entries if needed
@@ -553,13 +549,36 @@ function storeTaskData(taskId, type, payload) {
     }
 }
 
-// Functions to retrieve task data
-function getTaskTags(taskId) {
-    return taskData[taskId]?.tags || [];
-}
-
-function getTaskPrompt(taskId) {
-    return taskData[taskId]?.prompt || '';
+// Function to store status updates in task data
+function storeStatusUpdate(taskId, statusData) {
+    if (!taskData[taskId] || !STORE_STATUS_HISTORY) return;
+    
+    // Create a simplified status entry
+    const statusEntry = {
+        status: statusData.status,
+        timestamp: statusData.timestamp || new Date().toISOString(),
+        error_message: statusData.error_message || null
+    };
+    
+    // Add to status history
+    if (!taskData[taskId].status_history) {
+        taskData[taskId].status_history = [];
+    }
+    
+    // Avoid duplicates by checking if this status already exists
+    const existingIndex = taskData[taskId].status_history.findIndex(s => s.status === statusEntry.status);
+    if (existingIndex >= 0) {
+        // Update existing entry
+        taskData[taskId].status_history[existingIndex] = statusEntry;
+    } else {
+        // Add new entry
+        taskData[taskId].status_history.push(statusEntry);
+        
+        // Limit size if needed
+        if (taskData[taskId].status_history.length > MAX_STATUS_HISTORY) {
+            taskData[taskId].status_history.shift(); // Remove oldest entry
+        }
+    }
 }
 
 // --- Function to Send Requests via WebSocket ---
@@ -612,15 +631,6 @@ function requestStatusUpdates(taskId) {
         apiKey: apiKey, // Send key for authentication
         taskId: taskId
     });
-    
-    // Add to recent tasks list
-    if (!recentTaskIds.includes(taskId)) {
-        recentTaskIds.unshift(taskId);
-        // Limit the size of the list
-        if (recentTaskIds.length > RECENT_TASKS_HISTORY) {
-            recentTaskIds.pop();
-        }
-    }
 }
 
 // --- Update status display function to save songs to database when completed ---
@@ -652,22 +662,19 @@ function updateStatusDisplay(data) {
             a.rel = 'noopener noreferrer';
             songLinksDiv.appendChild(a);
             
-            // Get stored task data
-            const taskDataForSong = taskData[data.task_id] || {};
+            // Save the song to the database
+            const taskId = data.task_id;
+            const task = taskData[taskId] || {};
             
-            // Save the song to the database with enhanced data
             saveSongToDatabase({
                 title: `Song from ${new Date().toLocaleDateString()}`,
                 audio_url: url,
-                tags: taskDataForSong.tags || DEFAULT_TAGS,
-                prompt: taskDataForSong.prompt || '',
-                lyrics: taskDataForSong.lyrics || '',
-                instrumental: taskDataForSong.instrumental || false,
-                prompt_strength: taskDataForSong.prompt_strength || DEFAULT_PROMPT_STRENGTH,
-                seed: taskDataForSong.seed || null,
-                output_format: taskDataForSong.output_format || DEFAULT_OUTPUT_FORMAT,
-                task_id: data.task_id,
-                requestType: taskDataForSong.type || 'generate'
+                tags: task.tags || DEFAULT_TAGS,
+                prompt: task.prompt || '',
+                lyrics: task.lyrics || '',  
+                task_id: taskId,
+                status_history: task.status_history || [],
+                prompt_data: task.prompt_data || {}
             });
         });
     } else if (data.status === 'FAILURE') {
@@ -1070,7 +1077,7 @@ def poll_status_task(sid, api_key, task_id):
     logging.info(f"[SID: {sid}] Starting status polling for task: {task_id}")
     last_status = None
     consecutive_errors = 0
-    max_errors = MAX_STATUS_POLLING_ERRORS # Stop polling after this many consecutive errors
+    max_errors = 3 # Stop polling after this many consecutive errors
 
     while True:
         # Check if this task should still be polled for this client
