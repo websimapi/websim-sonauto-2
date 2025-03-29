@@ -1,0 +1,248 @@
+body {
+    font-family: sans-serif;
+    line-height: 1.6;
+    margin: 0;
+    padding: 20px;
+    background-color: #f4f4f4;
+    color: #333;
+}
+
+.container {
+    max-width: 900px;
+    margin: auto;
+    background: #fff;
+    padding: 30px;
+    border-radius: 8px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+}
+
+h1, h2, h3, h4 {
+    color: #5a4fcf; /* A purple shade */
+}
+
+h1 {
+    text-align: center;
+    margin-bottom: 30px;
+}
+
+h2 {
+    border-bottom: 2px solid #eee;
+    padding-bottom: 10px;
+    margin-top: 40px;
+    margin-bottom: 20px;
+}
+
+section {
+    margin-bottom: 30px;
+}
+
+label {
+    display: block;
+    margin-bottom: 5px;
+    font-weight: bold;
+}
+
+input[type="text"],
+input[type="password"],
+input[type="number"],
+input[type="url"],
+input[type="file"],
+textarea,
+select {
+    width: 100%;
+    padding: 10px;
+    margin-bottom: 15px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    box-sizing: border-box; /* Prevents padding from adding to width */
+}
+
+textarea {
+    min-height: 100px;
+    resize: vertical;
+}
+
+input[type="checkbox"] {
+    margin-bottom: 15px;
+    margin-right: 5px;
+    vertical-align: middle; /* Align checkbox with label text */
+}
+label[for*="-instrumental"],
+label[for*="-selection-crop"] {
+    display: inline-block; /* Make labels for checkboxes inline */
+    margin-right: 10px;
+    font-weight: normal;
+}
+
+button {
+    background-color: #5a4fcf;
+    color: white;
+    padding: 12px 20px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 16px;
+    transition: background-color 0.3s ease;
+    display: inline-block; /* Ensure buttons align nicely */
+    margin-top: 10px; /* Add some space above buttons */
+}
+
+
+button:hover {
+    background-color: #413a9a;
+}
+
+code {
+    background-color: #eee;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-family: monospace;
+}
+
+pre {
+    background-color: #2d2d2d;
+    color: #f8f8f2;
+    padding: 15px;
+    border-radius: 5px;
+    overflow-x: auto; /* Add scrollbars if code is too wide */
+    margin-top: 10px;
+}
+
+pre code {
+    background-color: transparent;
+    padding: 0;
+    color: inherit; /* Inherit color from pre */
+}
+
+
+.tabs {
+    margin-bottom: 20px;
+    border-bottom: 1px solid #ccc;
+}
+
+.tab-button {
+    padding: 10px 15px;
+    cursor: pointer;
+    border: none;
+    background-color: transparent;
+    margin-right: 5px;
+    font-size: 1em;
+    border-bottom: 3px solid transparent;
+    transition: border-color 0.3s ease, color 0.3s ease;
+    margin-top: 0; /* Reset margin for tab buttons */
+    color: #666;
+}
+
+.tab-button.active {
+    border-bottom-color: #5a4fcf;
+    font-weight: bold;
+    color: #5a4fcf;
+}
+
+.tab-content {
+    display: none;
+    padding-top: 20px;
+}
+
+.tab-content.active {
+    display: block;
+}
+
+.response-output {
+    margin-top: 20px;
+    border: 1px solid #eee;
+    padding: 15px;
+    border-radius: 5px;
+    background-color: #f9f9f9;
+}
+
+.response-output h4 {
+    margin-top: 0;
+    color: #333;
+}
+
+.response-output pre {
+    background-color: #fff; /* White background for response */
+    color: #333; /* Dark text for response */
+    border: 1px solid #ddd;
+}
+.response-output pre code {
+     background-color: transparent;
+}
+
+
+.code-samples {
+    margin-top: 25px;
+    border-top: 1px dashed #ccc;
+    padding-top: 20px;
+}
+.code-samples h4 {
+     margin-top: 0;
+     margin-bottom: 10px;
+     color: #333;
+}
+
+
+#status-updates p {
+    margin: 5px 0;
+    padding: 8px;
+    border-radius: 4px;
+}
+#status-updates .status-RECEIVED { background-color: #e0e0e0; }
+#status-updates .status-PROMPT { background-color: #fff3cd; }
+#status-updates .status-TASK_SENT { background-color: #cce5ff; }
+#status-updates .status-GENERATE_TASK_STARTED { background-color: #d4edda; }
+#status-updates .status-LOADING_SOURCE { background-color: #f8d7da; }
+#status-updates .status-BEGINNING_GENERATION { background-color: #d1ecf1; }
+#status-updates .status-GENERATING { background-color: #e2e3e5; animation: pulse 1.5s infinite ease-in-out; }
+#status-updates .status-DECOMPRESSING { background-color: #d6d8db; }
+#status-updates .status-SAVING { background-color: #c3e6cb; }
+#status-updates .status-SUCCESS { background-color: #a3cfbb; font-weight: bold; }
+#status-updates .status-FAILURE { background-color: #f5c6cb; font-weight: bold; color: #721c24;}
+#status-updates .status-TRANSCRIBE_TASK_STARTED,
+#status-updates .status-TRANSCRIBE_STAGE_1,
+#status-updates .status-TRANSCRIBE_STAGE_2,
+#status-updates .status-TRANSCRIBE_STAGE_3,
+#status-updates .status-TRANSCRIBE_DONE {
+    background-color: #fdfdfe; /* Lighter grey for transcribe steps */
+}
+
+
+@keyframes pulse {
+    0% { opacity: 1; }
+    50% { opacity: 0.6; }
+    100% { opacity: 1; }
+}
+
+#song-links a {
+    display: block;
+    margin-top: 10px;
+    padding: 10px;
+    background-color: #d4edda;
+    color: #155724;
+    border-radius: 4px;
+    text-decoration: none;
+    font-weight: bold;
+    text-align: center;
+}
+#song-links a:hover {
+    background-color: #c3e6cb;
+}
+
+#download-backend .instructions {
+    margin-top: 20px;
+    padding: 15px;
+    background-color: #e9ecef;
+    border: 1px solid #ced4da;
+    border-radius: 5px;
+}
+
+#download-backend .instructions h4 {
+    margin-top: 0;
+    color: #495057;
+}
+
+#download-backend .instructions ol {
+    padding-left: 20px;
+}
+
