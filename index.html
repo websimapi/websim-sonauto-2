@@ -9,15 +9,13 @@
       "imports": {
         "htmx.org": "https://unpkg.com/htmx.org@1.9.10",
         "hyperscript.org": "https://unpkg.com/hyperscript.org@0.9.12",
-        "socket.io-client": "https://cdn.socket.io/4.7.5/socket.io.esm.min.js"
+        "socket.io-client": "https://cdn.socket.io/4.7.5/socket.io.esm.min.js",
+        "jszip": "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js",
+        "file-saver": "https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.0/FileSaver.min.js"
       }
     }
     </script>
     <script src="/websim.js"></script>
-    <!-- Load JSZip and FileSaver libraries -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.0/FileSaver.min.js"></script>
-    <!-- Load the main script module AFTER libraries -->
     <script type="module" src="script.js"></script>
 </head>
 <body>
@@ -39,13 +37,13 @@
                 <button class="tab-button active" data-target="generate-tab">Generate</button>
                 <button class="tab-button" data-target="extend-tab">Extend</button>
                 <button class="tab-button" data-target="inpaint-tab">Inpaint</button>
-                <button class="tab-button" data-target="status-tab">Check Status</button>
+                <button class="tab-button" data-target="status-tab">Check Status (Manual)</button>
                 <button class="tab-button" data-target="gallery-tab">Gallery</button>
             </div>
 
             <div id="generate-tab" class="tab-content active">
                 <h3>POST /generations (via WebSocket)</h3>
-                <p>Generate a new song. Request sent via WebSocket to your local proxy.</p>
+                <p>Generate a new song. Request sent via WebSocket to your local proxy. Status updates appear below.</p>
                 <form id="generate-form">
                     <label for="generate-tags">Tags (comma-separated):</label>
                     <input type="text" id="generate-tags" placeholder="rock, energetic">
@@ -91,7 +89,6 @@
                         <option value="256">256</option>
                         <option value="320">320</option>
                     </select>
-
                     <button type="submit">Generate Song</button>
                 </form>
                 <div class="code-samples">
@@ -103,18 +100,16 @@
                 </div>
                 <div class="response-output" id="generate-response">
                     <h4>Response / Status:</h4>
-                    <pre><code>{}</code></pre>
-                    <div class="task-status-history"> 
-                         <h4>Task Status History:</h4>
-                         <div class="status-updates-list"></div>
-                    </div>
-                    <div class="task-song-links"></div> 
+                    <pre><code class="latest-status-json">{}</code></pre>
+                    <h4 class="status-history-heading" style="display: none;">Status History:</h4>
+                    <div class="status-updates-history"></div>
+                    <div class="song-links-output"></div>
                 </div>
             </div>
 
             <div id="extend-tab" class="tab-content">
                 <h3>POST /generations/extend (via WebSocket)</h3>
-                <p>Extend an existing song. Audio files are sent as Base64 via WebSocket if uploaded.</p>
+                <p>Extend an existing song. Audio files are sent as Base64 via WebSocket if uploaded. Status updates appear below.</p>
                 <form id="extend-form">
                     <label for="extend-audio-source">Audio Source:</label>
                     <select id="extend-audio-source">
@@ -173,7 +168,6 @@
                     <input type="number" id="extend-duration" step="0.1" min="0" max="85.0" placeholder="45.0">
                     <label for="extend-crop-duration">Crop Duration (seconds, default: 0.0):</label>
                     <input type="number" id="extend-crop-duration" step="0.1" min="0" value="0.0">
-
                     <button type="submit">Extend Song</button>
                 </form>
                 <div class="code-samples">
@@ -185,20 +179,18 @@
                 </div>
                 <div class="response-output" id="extend-response">
                     <h4>Response / Status:</h4>
-                    <pre><code>{}</code></pre>
-                    <div class="task-status-history"> 
-                         <h4>Task Status History:</h4>
-                         <div class="status-updates-list"></div>
-                    </div>
-                    <div class="task-song-links"></div> 
+                    <pre><code class="latest-status-json">{}</code></pre>
+                    <h4 class="status-history-heading" style="display: none;">Status History:</h4>
+                    <div class="status-updates-history"></div>
+                    <div class="song-links-output"></div>
                 </div>
             </div>
 
             <div id="inpaint-tab" class="tab-content">
                 <h3>POST /generations/inpaint (via WebSocket)</h3>
-                <p>Replace sections of an existing audio. Audio files sent via WebSocket if uploaded.</p>
+                <p>Replace sections of an existing audio. Audio files sent via WebSocket if uploaded. Status updates appear below.</p>
                 <form id="inpaint-form">
-                     <label for="inpaint-audio-source">Audio Source:</label>
+                    <label for="inpaint-audio-source">Audio Source:</label>
                     <select id="inpaint-audio-source">
                         <option value="url">URL</option>
                         <option value="upload">Upload File</option>
@@ -263,18 +255,16 @@
                 </div>
                 <div class="response-output" id="inpaint-response">
                     <h4>Response / Status:</h4>
-                    <pre><code>{}</code></pre>
-                     <div class="task-status-history"> 
-                         <h4>Task Status History:</h4>
-                         <div class="status-updates-list"></div>
-                    </div>
-                    <div class="task-song-links"></div> 
+                    <pre><code class="latest-status-json">{}</code></pre>
+                    <h4 class="status-history-heading" style="display: none;">Status History:</h4>
+                    <div class="status-updates-history"></div>
+                    <div class="song-links-output"></div>
                 </div>
             </div>
 
             <div id="status-tab" class="tab-content">
                 <h3>Get Generation Status (Updates via WebSocket)</h3>
-                <p>Enter a Task ID to receive real-time status updates from the backend via WebSocket.</p>
+                <p>Enter a Task ID manually to receive real-time status updates from the backend via WebSocket. Status for tasks initiated in other tabs will appear in those tabs automatically.</p>
                 <form id="status-form">
                     <label for="status-task-id">Task ID:</label>
                     <input type="text" id="status-task-id" required placeholder="task_id_from_response">
@@ -282,10 +272,10 @@
                 </form>
                 <div class="response-output" id="status-response">
                     <h4>Latest Status Data:</h4>
-                    <pre><code>{}</code></pre>
-                    <h4>Status History:</h4>
-                    <div id="status-updates"></div> 
-                    <div id="song-links"></div> 
+                    <pre><code class="latest-status-json">{}</code></pre>
+                    <h4 class="status-history-heading" style="display: none;">Status History:</h4>
+                    <div class="status-updates-history"></div>
+                    <div class="song-links-output"></div>
                 </div>
             </div>
 
@@ -321,7 +311,7 @@
         </section>
     </div>
 
-    <!-- Libraries moved to head -->
+    <!-- Moved JSZip/FileSaver imports to import map -->
 <script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
 </body>
 </html>
