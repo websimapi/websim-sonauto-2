@@ -158,12 +158,6 @@ pre code {
     margin-top: 0;
     color: #333;
 }
-.response-output h4.status-history-heading {
-    margin-top: 20px; /* Add space above history */
-    margin-bottom: 10px;
-    color: #555;
-}
-
 
 .response-output pre {
     background-color: #fff; /* White background for response */
@@ -185,122 +179,29 @@ pre code {
      color: #333;
 }
 
-#gallery-tab {
-    /* Styles specific to the gallery tab container if needed */
-}
-
-#gallery-content {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); /* Responsive grid */
-    gap: 20px; /* Space between items */
-    margin-bottom: 20px;
-}
-
-.song-item {
-    background-color: #f9f9f9;
-    border: 1px solid #eee;
-    border-radius: 8px;
-    padding: 15px;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
-    display: flex;
-    flex-direction: column; /* Stack elements vertically */
-    overflow: hidden; /* Prevent content overflow */
-}
-
-.song-creator {
-    display: flex;
-    align-items: center;
-    margin-bottom: 10px;
-    font-size: 0.9em;
-    color: #555;
-}
-
-.song-creator img {
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    margin-right: 8px;
-    object-fit: cover;
-}
-
-.song-timestamp {
-    margin-left: auto; /* Pushes timestamp to the right */
-    font-size: 0.8em;
-    color: #777;
-}
-
-.song-details {
-    margin-bottom: 15px;
-}
-
-.song-details p {
-    margin: 5px 0;
-    font-size: 0.9em;
-    word-wrap: break-word; /* Wrap long text */
-}
-.song-details p strong {
-    color: #333;
-}
-
-.song-item audio {
-    width: 100%; /* Make audio player fill width */
-    margin-top: auto; /* Pushes audio player towards the bottom */
-    margin-bottom: 10px; /* Space below audio player */
-}
-
-.song-taskid {
-    font-size: 0.75em;
-    color: #aaa;
-    margin-top: 10px;
-    text-align: right;
-    word-break: break-all; /* Prevent long IDs from breaking layout */
-}
-
-#gallery-pagination {
-    text-align: center;
-    margin-top: 20px;
-    margin-bottom: 20px;
-}
-
-#gallery-pagination button {
-    margin: 0 5px;
-    padding: 8px 15px;
-    font-size: 0.9em;
-}
-
-#gallery-pagination span {
-    vertical-align: middle;
-}
-
-#gallery-pagination button:disabled {
-    background-color: #ccc;
-    cursor: not-allowed;
-}
-
-/* Shared styles for status history across all tabs */
-.status-updates-history p[class^="status-"] {
+#status-updates p {
     margin: 5px 0;
     padding: 8px;
     border-radius: 4px;
     word-wrap: break-word; /* Prevent long statuses from overflowing */
     transition: background-color 0.3s ease; /* Smooth transitions for status changes */
 }
-.status-updates-history .status-RECEIVED { background-color: #e0e0e0; }
-.status-updates-history .status-PROMPT { background-color: #fff3cd; }
-.status-updates-history .status-TASK_SENT { background-color: #cce5ff; }
-.status-updates-history .status-GENERATE_TASK_STARTED { background-color: #d4edda; }
-.status-updates-history .status-LOADING_SOURCE { background-color: #f8d7da; }
-.status-updates-history .status-BEGINNING_GENERATION { background-color: #d1ecf1; }
-.status-updates-history .status-GENERATING { background-color: #e2e3e5; animation: pulse 1.5s infinite ease-in-out; }
-.status-updates-history .status-DECOMPRESSING { background-color: #d6d8db; }
-.status-updates-history .status-SAVING { background-color: #c3e6cb; }
-.status-updates-history .status-SUCCESS { background-color: #a3cfbb; font-weight: bold; }
-.status-updates-history .status-FAILURE { background-color: #f5c6cb; font-weight: bold; color: #721c24;}
-.status-updates-history .status-TRANSCRIBE_TASK_STARTED,
-.status-updates-history .status-TRANSCRIBE_STAGE_1,
-.status-updates-history .status-TRANSCRIBE_STAGE_2,
-.status-updates-history .status-TRANSCRIBE_STAGE_3,
-.status-updates-history .status-TRANSCRIBE_DONE {
+#status-updates .status-RECEIVED { background-color: #e0e0e0; }
+#status-updates .status-PROMPT { background-color: #fff3cd; }
+#status-updates .status-TASK_SENT { background-color: #cce5ff; }
+#status-updates .status-GENERATE_TASK_STARTED { background-color: #d4edda; }
+#status-updates .status-LOADING_SOURCE { background-color: #f8d7da; }
+#status-updates .status-BEGINNING_GENERATION { background-color: #d1ecf1; }
+#status-updates .status-GENERATING { background-color: #e2e3e5; animation: pulse 1.5s infinite ease-in-out; }
+#status-updates .status-DECOMPRESSING { background-color: #d6d8db; }
+#status-updates .status-SAVING { background-color: #c3e6cb; }
+#status-updates .status-SUCCESS { background-color: #a3cfbb; font-weight: bold; }
+#status-updates .status-FAILURE { background-color: #f5c6cb; font-weight: bold; color: #721c24;}
+#status-updates .status-TRANSCRIBE_TASK_STARTED,
+#status-updates .status-TRANSCRIBE_STAGE_1,
+#status-updates .status-TRANSCRIBE_STAGE_2,
+#status-updates .status-TRANSCRIBE_STAGE_3,
+#status-updates .status-TRANSCRIBE_DONE {
     background-color: #fdfdfe; /* Lighter grey for transcribe steps */
     border: 1px solid #eee; /* Add subtle border to transcribe steps */
 }
@@ -311,22 +212,29 @@ pre code {
     100% { opacity: 1; }
 }
 
-/* Shared styles for song links across all tabs */
-.song-links-output a {
-    display: block;
+#song-links a {
+    display: inline-block; /* Make link inline */
     margin-top: 10px;
-    padding: 10px;
+    margin-right: 10px; /* Space between link and player */
+    padding: 10px 15px;
     background-color: #d4edda;
     color: #155724;
     border-radius: 4px;
     text-decoration: none;
     font-weight: bold;
     text-align: center;
+    vertical-align: middle; /* Align with audio player */
 }
-.song-links-output a:hover {
+#song-links a:hover {
     background-color: #c3e6cb;
 }
-
+#song-links audio {
+    display: inline-block; /* Make player inline */
+    margin-top: 10px;
+    vertical-align: middle; /* Align with download link */
+    width: calc(100% - 180px); /* Adjust width dynamically based on link */
+    max-width: 350px; /* Max width for audio player */
+}
 
 #download-backend .instructions {
     margin-top: 20px;
@@ -343,4 +251,77 @@ pre code {
 
 #download-backend .instructions ol {
     padding-left: 20px;
+}
+
+#gallery {
+    margin-top: 40px;
+    padding-top: 20px;
+    border-top: 2px solid #eee;
+}
+
+#gallery h2 {
+    margin-bottom: 20px;
+}
+
+#gallery-container {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); /* Responsive grid */
+    gap: 20px;
+}
+
+.gallery-item {
+    background-color: #f9f9f9;
+    border: 1px solid #e0e0e0;
+    border-radius: 8px;
+    padding: 15px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.gallery-item .user-info {
+    display: flex;
+    align-items: center;
+    margin-bottom: 15px;
+    flex-wrap: wrap; /* Allow wrapping */
+}
+
+.gallery-item .avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    margin-right: 10px;
+    object-fit: cover;
+}
+
+.gallery-item .user-info span {
+    margin-right: 10px;
+    font-size: 0.9em;
+    color: #555;
+}
+.gallery-item .user-info .timestamp {
+    font-size: 0.8em;
+    color: #777;
+    margin-left: auto; /* Push timestamp to the right */
+    white-space: nowrap; /* Prevent wrapping */
+}
+
+.gallery-item .audio-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 10px; /* Space between multiple audio players in one item */
+}
+
+.gallery-item .audio-player-container {
+    margin-bottom: 5px;
+}
+
+.gallery-item .audio-title {
+    font-size: 0.85em;
+    color: #666;
+    margin-bottom: 5px;
+    font-weight: bold;
+}
+
+.gallery-item audio {
+    width: 100%;
+    display: block;
 }
