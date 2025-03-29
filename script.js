@@ -5,6 +5,24 @@ import { io } from "socket.io-client";
 let socket; // Declare socket variable
 let room; // WebsimSocket for database records
 
+/* @tweakable Whether to automatically subscribe to status updates when a task is created */
+const AUTO_SUBSCRIBE_TO_STATUS = true;
+
+/* @tweakable How long to wait before retrying a failed socket connection (in ms) */
+const SOCKET_RECONNECT_DELAY = 3000;
+
+/* @tweakable Maximum number of retry attempts for socket connection */
+const SOCKET_MAX_RETRY_ATTEMPTS = 5;
+
+/* @tweakable Maximum number of consecutive status polling errors before stopping */
+const MAX_STATUS_POLLING_ERRORS = 3;
+
+/* @tweakable Number of task IDs to remember in recent tasks list */
+const RECENT_TASKS_HISTORY = 10;
+
+// Track recent task IDs for quick access
+let recentTaskIds = [];
+
 // --- DOM Elements ---
 const apiKeyInput = document.getElementById('api-key');
 const tabButtons = document.querySelectorAll('.tab-button');
@@ -404,7 +422,11 @@ function setupWebSocket() {
 
     socket.on('connect', () => {
         console.log('WebSocket connected successfully. ID:', socket.id);
-        // Maybe update UI to show connected status
+        // Check if there's a pending task that needs status updates
+        const currentTaskId = statusTaskIdInput.value;
+        if (currentTaskId && AUTO_SUBSCRIBE_TO_STATUS) {
+            requestStatusUpdates(currentTaskId);
+        }
     });
 
     socket.on('disconnect', (reason) => {
@@ -416,7 +438,23 @@ function setupWebSocket() {
     socket.on('connect_error', (error) => {
         console.error('WebSocket connection error:', error);
         displayError(generateResponseOutput, { message: `WebSocket connection failed: ${error.message}. Ensure the backend proxy is running and accessible at ${WEBSOCKET_URL}. Check browser console for details.`});
-        // Display error prominently, maybe disable forms
+        
+        /* @tweakable Whether to auto-retry connection on failure */
+        const AUTO_RETRY_CONNECTION = true;
+        
+        if (AUTO_RETRY_CONNECTION) {
+            let retryCount = 0;
+            const reconnectInterval = setInterval(() => {
+                retryCount++;
+                if (retryCount > SOCKET_MAX_RETRY_ATTEMPTS) {
+                    clearInterval(reconnectInterval);
+                    console.log(`Stopped retrying after ${SOCKET_MAX_RETRY_ATTEMPTS} attempts`);
+                    return;
+                }
+                console.log(`Attempting to reconnect (${retryCount}/${SOCKET_MAX_RETRY_ATTEMPTS})...`);
+                socket.connect();
+            }, SOCKET_RECONNECT_DELAY);
+        }
     });
 
     // --- Generic Response/Error Handling ---
@@ -436,8 +474,10 @@ function setupWebSocket() {
             storeTaskData(data.response.task_id, data.requestType, data.payload || {});
             
             statusTaskIdInput.value = data.response.task_id;
-            // Automatically request status updates for this new task
-            requestStatusUpdates(data.response.task_id);
+            // Always automatically request status updates for this new task
+            if (AUTO_SUBSCRIBE_TO_STATUS) {
+                requestStatusUpdates(data.response.task_id);
+            }
         }
     });
 
@@ -572,6 +612,15 @@ function requestStatusUpdates(taskId) {
         apiKey: apiKey, // Send key for authentication
         taskId: taskId
     });
+    
+    // Add to recent tasks list
+    if (!recentTaskIds.includes(taskId)) {
+        recentTaskIds.unshift(taskId);
+        // Limit the size of the list
+        if (recentTaskIds.length > RECENT_TASKS_HISTORY) {
+            recentTaskIds.pop();
+        }
+    }
 }
 
 // --- Update status display function to save songs to database when completed ---
@@ -1021,7 +1070,7 @@ def poll_status_task(sid, api_key, task_id):
     logging.info(f"[SID: {sid}] Starting status polling for task: {task_id}")
     last_status = None
     consecutive_errors = 0
-    max_errors = 3 # Stop polling after this many consecutive errors
+    max_errors = MAX_STATUS_POLLING_ERRORS # Stop polling after this many consecutive errors
 
     while True:
         # Check if this task should still be polled for this client
