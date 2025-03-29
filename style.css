@@ -192,6 +192,16 @@ pre code {
     box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
     z-index: 1000;
     transition: all 0.3s ease;
+    display: flex;
+    align-items: center;
+}
+
+.attribution-link img {
+    position: absolute;
+    left: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    height: auto;
 }
 
 .attribution-link:hover {
@@ -522,23 +532,4 @@ audio {
     overflow-y: auto;
     font-family: monospace;
     font-size: 0.9em;
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-
-.song-details-section {
-    margin-bottom: 20px;
-    padding-bottom: 10px;
-    border-bottom: 1px solid #eee;
-}
-
-.song-details-section:last-child {
-    border-bottom: none;
-}
-
-.song-details-section h3 {
-    margin-top: 15px;
-    margin-bottom: 10px;
-    color: #5a4fcf;
-    font-size: 1.2em;
 }

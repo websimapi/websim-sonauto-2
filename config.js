@@ -76,7 +76,7 @@ export const MAX_CONTENT_PARAMS = 2;
 export const ATTRIBUTION_TEXT = "Powered by Sonauto";
 
 /* @tweakable Attribution link background color */
-export const ATTRIBUTION_BACKGROUND_COLOR = "#5a4fcf";
+export const ATTRIBUTION_BACKGROUND_COLOR = "#000000";
 
 /* @tweakable Attribution link text color */
 export const ATTRIBUTION_TEXT_COLOR = "white";
@@ -85,10 +85,22 @@ export const ATTRIBUTION_TEXT_COLOR = "white";
 export const ATTRIBUTION_FONT_SIZE = 14;
 
 /* @tweakable Attribution link padding (in px) */
-export const ATTRIBUTION_PADDING = "8px 15px";
+export const ATTRIBUTION_PADDING = "8px 15px 8px 40px";
 
 /* @tweakable Attribution link border radius (in px) */
 export const ATTRIBUTION_BORDER_RADIUS = 4;
+
+/* @tweakable Attribution link border color */
+export const ATTRIBUTION_BORDER_COLOR = "#df1d48";
+
+/* @tweakable Attribution link border width (in px) */
+export const ATTRIBUTION_BORDER_WIDTH = 2;
+
+/* @tweakable Attribution link logo width (in px) */
+export const ATTRIBUTION_LOGO_WIDTH = 24;
+
+/* @tweakable Attribution link logo margin (in px) */
+export const ATTRIBUTION_LOGO_MARGIN = 8;
 
 /* @tweakable Whether to automatically subscribe to status updates when a task is created */
 export const AUTO_SUBSCRIBE_STATUS = true;
@@ -104,27 +116,3 @@ export const STORE_PROMPT_DATA = true;
 
 /* @tweakable What prompt data to include in database entries */
 export const PROMPT_DATA_FIELDS = ["tags", "prompt", "lyrics", "instrumental", "prompt_strength", "seed"];
-
-/* @tweakable Show or hide the prompt section in detailed view */
-export const SHOW_PROMPT_SECTION = true;
-
-/* @tweakable Show or hide the tags section in detailed view */
-export const SHOW_TAGS_SECTION = true;
-
-/* @tweakable Show or hide the lyrics section in detailed view */
-export const SHOW_LYRICS_SECTION = true;
-
-/* @tweakable Show or hide generation history in detailed view */
-export const SHOW_STATUS_HISTORY = true;
-
-/* @tweakable Maximum status history entries to display */
-export const MAX_DISPLAYED_STATUS_HISTORY = 15;
-
-/* @tweakable Show or hide prompt data section in detailed view */
-export const SHOW_PROMPT_DATA = true;
-
-/* @tweakable Format the JSON output with indentation */
-export const PROMPT_DATA_INDENT = 2;
-
-/* @tweakable Show or hide the task ID section in detailed view */
-export const SHOW_TASK_ID = true;
