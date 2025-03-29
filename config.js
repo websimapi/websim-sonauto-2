@@ -20,3 +20,9 @@ export const DEFAULT_OUTPUT_FORMAT = 'ogg';
 
 /* @tweakable Polling interval in milliseconds used by the *backend* to check Sonauto task status */
 export const STATUS_POLL_INTERVAL = 5000; // 5 seconds - Note: This now primarily affects the backend polling
+
+/* @tweakable The name of the database collection for storing songs */
+export const SONG_COLLECTION_TYPE = 'sonauto_songs_v1';
+
+/* @tweakable Number of songs to display per page in the gallery */
+export const GALLERY_ITEMS_PER_PAGE = 10;

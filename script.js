@@ -1,5 +1,10 @@
-import { API_BASE_URL, DEFAULT_PROMPT_STRENGTH, WEBSOCKET_URL, STATUS_POLL_INTERVAL, DEFAULT_NUM_SONGS, DEFAULT_OUTPUT_FORMAT } from './config.js';
+import { API_BASE_URL, DEFAULT_PROMPT_STRENGTH, WEBSOCKET_URL, STATUS_POLL_INTERVAL, DEFAULT_NUM_SONGS, DEFAULT_OUTPUT_FORMAT, SONG_COLLECTION_TYPE, GALLERY_ITEMS_PER_PAGE } from './config.js';
 import { io } from "socket.io-client";
+
+// --- Websim Database ---
+const room = new WebsimSocket();
+let currentGalleryPage = 1;
+let allSongs = []; // Cache all songs for pagination
 
 // --- Socket.IO Connection ---
 let socket; // Declare socket variable
@@ -32,22 +37,33 @@ const statusTaskIdInput = document.getElementById('status-task-id'); // Get the 
 
 const downloadBackendButton = document.getElementById('download-backend-button');
 
+const galleryContent = document.getElementById('gallery-content');
+const galleryPagination = document.getElementById('gallery-pagination');
 
 // --- Helper Functions ---
-
 function getApiKey() {
     return apiKeyInput.value.trim();
 }
 
 function displayResponse(outputElement, data) {
-    outputElement.textContent = JSON.stringify(data, null, 2);
+    // Ensure outputElement exists before setting textContent
+    if (outputElement) {
+        outputElement.textContent = JSON.stringify(data, null, 2);
+    } else {
+        console.warn("Attempted to display response in a non-existent element.");
+    }
 }
 
 function displayError(outputElement, errorData) {
     console.error("API/Socket Error:", errorData);
     const message = errorData.message || errorData.error || 'An unknown error occurred.';
     const detail = errorData.detail ? `\nDetail: ${JSON.stringify(errorData.detail)}` : '';
-    outputElement.textContent = `Error: ${message}${detail}`;
+    // Ensure outputElement exists before setting textContent
+    if (outputElement) {
+        outputElement.textContent = `Error: ${message}${detail}`;
+    } else {
+        console.warn("Attempted to display error in a non-existent element. Error:", message, detail);
+    }
 }
 
 function parseTags(tagsString) {
@@ -66,8 +82,10 @@ async function readFileAsBase64(file) {
     });
 }
 
-// --- WebSocket Setup and Event Handling ---
+// Temporary store for associating task IDs with their original request payloads
+let activeTasks = {};
 
+// --- WebSocket Setup and Event Handling ---
 function setupWebSocket() {
     // Disconnect previous socket if exists
     if (socket && socket.connected) {
@@ -101,33 +119,74 @@ function setupWebSocket() {
     socket.on('task_response', (data) => {
         console.log('Received task_response:', data);
         let outputElement;
+        let formId; // Store the ID of the form's response area to associate payload
         switch (data.requestType) {
-            case 'generate': outputElement = generateResponseOutput; break;
-            case 'extend': outputElement = extendResponseOutput; break;
-            case 'inpaint': outputElement = inpaintResponseOutput; break;
+            case 'generate':
+                outputElement = generateResponseOutput;
+                formId = 'generate-response'; // Match the ID of the response div
+                break;
+            case 'extend':
+                outputElement = extendResponseOutput;
+                formId = 'extend-response';
+                break;
+            case 'inpaint':
+                outputElement = inpaintResponseOutput;
+                formId = 'inpaint-response';
+                break;
             default: console.warn("Unknown task type in response:", data.requestType); return;
         }
         displayResponse(outputElement, data.response);
-        // If a task_id is returned, populate status form and potentially trigger status check
+
+        // If a task_id is returned, populate status form, start status check,
+        // and store the original payload associated with this task_id
         if (data.response && data.response.task_id) {
-            statusTaskIdInput.value = data.response.task_id;
+            const taskId = data.response.task_id;
+            statusTaskIdInput.value = taskId;
+
+            // Retrieve the payload stored temporarily by submitTask using the formId
+            const originalPayload = activeTasks[formId];
+            if (originalPayload) {
+                activeTasks[taskId] = { payload: originalPayload, timestamp: Date.now() }; // Store payload against task ID
+                delete activeTasks[formId]; // Clean up temporary storage
+                console.log(`Associated payload with taskId ${taskId}`, activeTasks[taskId]);
+            } else {
+                console.warn(`Could not find original payload for form ${formId} to associate with taskId ${taskId}`);
+            }
+
             // Automatically request status updates for this new task
-            requestStatusUpdates(data.response.task_id);
+            requestStatusUpdates(taskId);
         }
     });
 
     socket.on('status_update', (data) => {
         console.log('Received status_update:', data);
-        // Only update if the status tab is active or if the task ID matches the one being viewed
         const currentTaskIdInForm = statusTaskIdInput.value;
         if (data.taskId === currentTaskIdInForm) {
-            displayResponse(statusResponseOutput, data.statusData); // Display full status object
+            displayResponse(statusResponseOutput, data.statusData);
             updateStatusDisplay(data.statusData); // Update the history/links part
         } else {
             console.log(`Status update for ${data.taskId} ignored, currently viewing ${currentTaskIdInForm}`);
         }
-    });
 
+        // Check if task succeeded and save to database
+        if (data.statusData && data.statusData.status === 'SUCCESS') {
+            const taskDetails = activeTasks[data.taskId];
+            if (taskDetails) {
+                console.log(`Task ${data.taskId} succeeded. Saving to database with details:`, data.statusData, taskDetails.payload);
+                saveSongToDatabase(data.statusData, taskDetails.payload);
+                delete activeTasks[data.taskId]; // Clean up after saving
+            } else {
+                console.warn(`Task ${data.taskId} succeeded but no original payload found. Cannot save full details to DB.`);
+                // Optionally save with partial info if desired
+                saveSongToDatabase(data.statusData, null);
+                delete activeTasks[data.taskId]; // Still clean up
+            }
+        } else if (data.statusData && data.statusData.status === 'FAILURE') {
+            // Clean up failed task entry
+            delete activeTasks[data.taskId];
+            console.log(`Task ${data.taskId} failed. Removed from active tasks.`);
+        }
+    });
 
     socket.on('api_error', (errorData) => {
         console.error('Received API Error:', errorData);
@@ -149,6 +208,11 @@ function setupWebSocket() {
         }
 
         displayError(outputElement, errorData); // Use the centralized error display
+        // If the error relates to a specific task, maybe clean up activeTasks
+        if (errorData.taskId && activeTasks[errorData.taskId]) {
+            console.warn(`API error related to task ${errorData.taskId}. Removing from active tasks.`);
+            delete activeTasks[errorData.taskId];
+        }
     });
 }
 
@@ -161,14 +225,16 @@ function submitTask(type, payload, outputElement) {
     }
     if (!socket || !socket.connected) {
         alert("WebSocket is not connected. Please ensure the backend is running and refresh the page.");
-        // Optionally try to reconnect here: setupWebSocket();
         return;
     }
 
     outputElement.textContent = 'Sending request via WebSocket...';
     console.log(`Emitting '${type}_task':`, { apiKey: "key_hidden", payload }); // Avoid logging key
 
-    // Send the request type, API key, and payload
+    // Store the payload temporarily, keyed by the output element's ID
+    // This will be associated with the task_id when the response comes back
+    activeTasks[outputElement.parentElement.id] = payload; // Use parent ID (e.g., 'generate-response')
+
     socket.emit('submit_task', {
         type: type,
         apiKey: apiKey, // Send the key here
@@ -204,6 +270,40 @@ function requestStatusUpdates(taskId) {
     });
 }
 
+// --- Save Song to Database ---
+async function saveSongToDatabase(statusData, originalPayload) {
+    if (!statusData || !statusData.task_id || !statusData.song_paths || statusData.song_paths.length === 0) {
+        console.error("Cannot save song: Missing required status data or song paths.", statusData);
+        return;
+    }
+
+    const taskId = statusData.task_id;
+    const songUrls = statusData.song_paths;
+
+    console.log(`Saving ${songUrls.length} song(s) for task ${taskId} to collection '${SONG_COLLECTION_TYPE}'`);
+
+    for (const url of songUrls) {
+        const recordData = {
+            taskId: taskId,
+            songUrl: url,
+            prompt: originalPayload?.prompt || null,
+            tags: originalPayload?.tags || [],
+            lyrics: originalPayload?.lyrics || null,
+            instrumental: originalPayload?.instrumental || false,
+            seed: originalPayload?.seed || null,
+            // Add other relevant fields from originalPayload if needed
+            // username and created_at are added automatically by WebsimSocket
+        };
+
+        try {
+            const createdRecord = await room.collection(SONG_COLLECTION_TYPE).create(recordData);
+            console.log("Song record created successfully:", createdRecord);
+        } catch (error) {
+            console.error("Error creating song record in database:", error, "Data:", recordData);
+            // Optionally notify the user
+        }
+    }
+}
 
 // --- Event Listeners ---
 
@@ -221,7 +321,6 @@ tabButtons.forEach(button => {
         document.getElementById(targetId).classList.add('active');
     });
 });
-
 
 // Enable/Disable Bit Rate Select based on Format
 function handleOutputFormatChange(formatSelectId, bitRateSelectId) {
@@ -246,7 +345,6 @@ function handleOutputFormatChange(formatSelectId, bitRateSelectId) {
 handleOutputFormatChange('generate-output-format', 'generate-output-bit-rate');
 handleOutputFormatChange('extend-output-format', 'extend-output-bit-rate');
 handleOutputFormatChange('inpaint-output-format', 'inpaint-output-bit-rate');
-
 
 // Handle Audio Source Selection (URL vs Upload)
 function handleAudioSourceChange(sourceSelectId, urlGroupId, uploadGroupId) {
@@ -276,7 +374,6 @@ function handleAudioSourceChange(sourceSelectId, urlGroupId, uploadGroupId) {
 }
 handleAudioSourceChange('extend-audio-source', 'extend-audio-url-group', 'extend-audio-upload-group');
 handleAudioSourceChange('inpaint-audio-source', 'inpaint-audio-url-group', 'inpaint-audio-upload-group');
-
 
 // Generate Form Submission
 generateForm.addEventListener('submit', async (e) => {
@@ -372,7 +469,6 @@ extendForm.addEventListener('submit', async (e) => {
     });
     if (!payload.instrumental && !payload.tags?.length && !payload.lyrics && !payload.prompt) { alert("Please provide at least one of: Tags, Lyrics, or Prompt for non-instrumental extension."); return; }
 
-
     submitTask('extend', payload, extendResponseOutput);
 });
 
@@ -401,7 +497,6 @@ inpaintForm.addEventListener('submit', async (e) => {
         displayError(inpaintResponseOutput, { message: `Error reading file: ${error.message}` });
         return;
     }
-
 
     const start = parseFloat(document.getElementById('inpaint-sections-start').value);
     const end = parseFloat(document.getElementById('inpaint-sections-end').value);
@@ -436,7 +531,6 @@ inpaintForm.addEventListener('submit', async (e) => {
     submitTask('inpaint', payload, inpaintResponseOutput);
 });
 
-
 // --- Status Checking Form ---
 // No longer polls, just tells the backend to start sending updates for a task ID
 statusForm.addEventListener('submit', (e) => {
@@ -465,7 +559,6 @@ function updateStatusDisplay(data) {
         statusUpdatesDiv.appendChild(p); // Append new status updates
     });
 
-
     // Display song links if successful
     if (data.status === 'SUCCESS' && data.song_paths && data.song_paths.length > 0) {
         data.song_paths.forEach((url, index) => {
@@ -489,9 +582,7 @@ function updateStatusDisplay(data) {
     }
 }
 
-
 // --- Download Backend ---
-
 downloadBackendButton.addEventListener('click', async () => {
     const zip = new JSZip();
 
@@ -864,7 +955,6 @@ This proxy server expects the Sonauto API key to be sent with each WebSocket mes
 `;
     zip.file("README.md", readmeContent);
 
-
     // Generate the zip file and trigger download
     try {
         downloadBackendButton.textContent = "Generating Zip...";
@@ -880,6 +970,101 @@ This proxy server expects the Sonauto API key to be sent with each WebSocket mes
     }
 });
 
+// --- Gallery Rendering ---
+function renderGalleryPage(pageNumber) {
+    currentGalleryPage = pageNumber;
+    const startIndex = (pageNumber - 1) * GALLERY_ITEMS_PER_PAGE;
+    const endIndex = startIndex + GALLERY_ITEMS_PER_PAGE;
+    const songsToDisplay = allSongs.slice(startIndex, endIndex); // Use the cached & sorted list
+
+    galleryContent.innerHTML = ''; // Clear previous items
+
+    if (songsToDisplay.length === 0 && pageNumber === 1) {
+        galleryContent.innerHTML = '<p>No songs generated yet. Generate some music!</p>';
+    } else if (songsToDisplay.length === 0 && pageNumber > 1) {
+        galleryContent.innerHTML = '<p>No more songs to display.</p>';
+    } else {
+        songsToDisplay.forEach(song => {
+            const item = document.createElement('div');
+            item.className = 'song-item';
+
+            // Basic escaping function (replace with a more robust one if needed)
+            const escapeHTML = (str) => str ? str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;') : '';
+
+            const promptText = escapeHTML(song.prompt);
+            const tagsText = Array.isArray(song.tags) ? escapeHTML(song.tags.join(', ')) : '';
+            const lyricsSnippet = escapeHTML(song.lyrics ? song.lyrics.substring(0, 100) + (song.lyrics.length > 100 ? '...' : '') : '');
+
+
+            item.innerHTML = `
+                <div class="song-creator">
+                    <img src="https://images.websim.ai/avatar/${song.username}" alt="${song.username}'s avatar" loading="lazy">
+                    <span>${escapeHTML(song.username)}</span>
+                    <span class="song-timestamp">${new Date(song.created_at).toLocaleString()}</span>
+                 </div>
+                <div class="song-details">
+                    ${promptText ? `<p><strong>Prompt:</strong> ${promptText}</p>` : ''}
+                    ${tagsText ? `<p><strong>Tags:</strong> ${tagsText}</p>` : ''}
+                    ${lyricsSnippet ? `<p><strong>Lyrics:</strong> ${lyricsSnippet}</p>` : ''}
+                    ${song.instrumental ? `<p><strong>Instrumental</strong></p>` : ''}
+                 </div>
+                <audio controls src="${song.songUrl}" preload="metadata"></audio>
+                <p class="song-taskid">Task ID: ${escapeHTML(song.taskId)}</p>
+            `;
+            galleryContent.appendChild(item);
+        });
+    }
+    renderPaginationControls();
+}
+
+function renderPaginationControls() {
+    galleryPagination.innerHTML = ''; // Clear previous controls
+    const totalPages = Math.ceil(allSongs.length / GALLERY_ITEMS_PER_PAGE);
+
+    if (totalPages <= 1) {
+        return; // No pagination needed for 1 or 0 pages
+    }
+
+    // Previous Button
+    const prevButton = document.createElement('button');
+    prevButton.textContent = 'Previous';
+    prevButton.disabled = currentGalleryPage === 1;
+    prevButton.addEventListener('click', () => {
+        if (currentGalleryPage > 1) {
+            renderGalleryPage(currentGalleryPage - 1);
+        }
+    });
+    galleryPagination.appendChild(prevButton);
+
+    // Page Info
+    const pageInfo = document.createElement('span');
+    pageInfo.textContent = ` Page ${currentGalleryPage} of ${totalPages} `;
+    pageInfo.style.margin = '0 10px';
+    galleryPagination.appendChild(pageInfo);
+
+    // Next Button
+    const nextButton = document.createElement('button');
+    nextButton.textContent = 'Next';
+    nextButton.disabled = currentGalleryPage === totalPages;
+    nextButton.addEventListener('click', () => {
+        if (currentGalleryPage < totalPages) {
+            renderGalleryPage(currentGalleryPage + 1);
+        }
+    });
+    galleryPagination.appendChild(nextButton);
+}
+
+// --- Database Subscription ---
+function handleSongUpdates(songs) {
+    console.log("Received updated song list from database:", songs);
+    // Sort by creation date, newest first (getList already does this, but good practice)
+    allSongs = songs.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    // Re-render the current page with the updated list
+    renderGalleryPage(currentGalleryPage);
+}
+
+room.collection(SONG_COLLECTION_TYPE).subscribe(handleSongUpdates);
+
 // --- Initial Setup ---
 // Activate the first tab by default
 if (tabButtons.length > 0) {
@@ -891,3 +1076,23 @@ if (tabContents.length > 0) {
 
 // Initialize WebSocket connection on load
 setupWebSocket();
+
+// Clean up old tasks from activeTasks occasionally (e.g., on page load or periodically)
+function cleanupStaleTasks() {
+    const now = Date.now();
+    const staleThreshold = 2 * 60 * 60 * 1000; // 2 hours
+    for (const taskId in activeTasks) {
+        if (taskId.startsWith('task_') || taskId.startsWith('tmp_')) { // Check if it's likely a task ID or temp form ID key
+            if (activeTasks[taskId]?.timestamp && (now - activeTasks[taskId].timestamp > staleThreshold)) {
+                console.log(`Removing stale task ${taskId} from activeTasks.`);
+                delete activeTasks[taskId];
+            } else if (!activeTasks[taskId]?.timestamp && !taskId.includes('-response')) {
+                // Clean up tasks stored without timestamp if they seem old (heuristic)
+                console.log(`Removing potentially stale task ${taskId} (no timestamp) from activeTasks.`);
+                delete activeTasks[taskId];
+            }
+        }
+    }
+}
+cleanupStaleTasks(); // Run on load
+// Optionally: setInterval(cleanupStaleTasks, 30 * 60 * 1000); // Run every 30 mins
