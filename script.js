@@ -1,4 +1,4 @@
-import { API_BASE_URL, DEFAULT_PROMPT_STRENGTH, WEBSOCKET_URL, STATUS_POLL_INTERVAL, DEFAULT_NUM_SONGS, DEFAULT_OUTPUT_FORMAT, GALLERY_TITLE, GALLERY_MAX_DISPLAY, GALLERY_SORT_NEWEST_FIRST, GALLERY_ENABLE_LIKES, GALLERY_LIKES_ONCE_PER_USER, GALLERY_ENABLE_DETAILED_VIEW, DETAILED_VIEW_HEIGHT, DETAILED_VIEW_WIDTH } from './config.js';
+import { API_BASE_URL, DEFAULT_PROMPT_STRENGTH, WEBSOCKET_URL, STATUS_POLL_INTERVAL, DEFAULT_NUM_SONGS, DEFAULT_OUTPUT_FORMAT, GALLERY_TITLE, GALLERY_MAX_DISPLAY, GALLERY_SORT_NEWEST_FIRST, GALLERY_ENABLE_LIKES, SHOW_SONG_DETAILS, LYRICS_PREVIEW_LENGTH, SHOW_PROMPT_STRENGTH, ENABLE_SONG_DOWNLOADS } from './config.js';
 import { io } from "socket.io-client";
 
 // --- Socket.IO Connection ---
@@ -69,133 +69,6 @@ async function readFileAsBase64(file) {
     });
 }
 
-// Add modal container to the DOM for detailed song view
-function initDetailedView() {
-    if (GALLERY_ENABLE_DETAILED_VIEW) {
-        // Create modal overlay
-        const modalOverlay = document.createElement('div');
-        modalOverlay.className = 'modal-overlay';
-        modalOverlay.id = 'song-detail-modal';
-        
-        // Create modal content
-        const modalContent = document.createElement('div');
-        modalContent.className = 'modal-content';
-        modalContent.style.width = `${DETAILED_VIEW_WIDTH}px`;
-        modalContent.style.maxHeight = `${DETAILED_VIEW_HEIGHT}px`;
-        
-        // Create close button
-        const closeButton = document.createElement('button');
-        closeButton.className = 'modal-close';
-        closeButton.innerHTML = '&times;';
-        closeButton.addEventListener('click', () => {
-            modalOverlay.classList.remove('active');
-        });
-        
-        // Song details container
-        const songDetails = document.createElement('div');
-        songDetails.id = 'song-details-container';
-        
-        // Append elements
-        modalContent.appendChild(closeButton);
-        modalContent.appendChild(songDetails);
-        modalOverlay.appendChild(modalContent);
-        document.body.appendChild(modalOverlay);
-        
-        // Close modal when clicking outside
-        modalOverlay.addEventListener('click', (e) => {
-            if (e.target === modalOverlay) {
-                modalOverlay.classList.remove('active');
-            }
-        });
-    }
-}
-
-// Function to show detailed view of a song
-function showSongDetails(song) {
-    if (!GALLERY_ENABLE_DETAILED_VIEW) return;
-    
-    const modal = document.getElementById('song-detail-modal');
-    const container = document.getElementById('song-details-container');
-    
-    // Clear previous content
-    container.innerHTML = '';
-    
-    // Create header section
-    const header = document.createElement('div');
-    header.className = 'song-details-header';
-    
-    const title = document.createElement('h2');
-    title.className = 'song-details-title';
-    title.textContent = song.title || 'Untitled Song';
-    
-    const meta = document.createElement('div');
-    meta.className = 'song-details-meta';
-    meta.innerHTML = `
-        <span>Created by ${song.username} on ${new Date(song.created_at).toLocaleDateString()}</span>
-        <span>${song.likes || 0} ${song.likes === 1 ? 'like' : 'likes'}</span>
-    `;
-    
-    header.appendChild(title);
-    header.appendChild(meta);
-    
-    // Create audio player
-    const audio = document.createElement('audio');
-    audio.className = 'song-details-audio';
-    audio.controls = true;
-    audio.src = song.audio_url;
-    
-    // Create prompt section if exists
-    let promptSection = '';
-    if (song.prompt && song.prompt.trim()) {
-        promptSection = `
-            <div class="song-details-section">
-                <h3>Prompt</h3>
-                <div class="song-details-prompt">${song.prompt}</div>
-            </div>
-        `;
-    }
-    
-    // Create tags section
-    let tagsHtml = '';
-    if (song.tags && song.tags.length > 0) {
-        tagsHtml = '<div class="song-details-tags">';
-        song.tags.forEach(tag => {
-            tagsHtml += `<span class="song-details-tag">${tag}</span>`;
-        });
-        tagsHtml += '</div>';
-    }
-    
-    // Create lyrics section if exists
-    let lyricsSection = '';
-    if (song.lyrics && song.lyrics.trim()) {
-        lyricsSection = `
-            <div class="song-details-section">
-                <h3>Lyrics</h3>
-                <div class="song-details-lyrics">${song.lyrics}</div>
-            </div>
-        `;
-    }
-    
-    // Assemble all sections
-    container.innerHTML = `
-        ${header.outerHTML}
-        ${audio.outerHTML}
-        ${promptSection}
-        <div class="song-details-section">
-            <h3>Tags</h3>
-            ${tagsHtml}
-        </div>
-        ${lyricsSection}
-        <div class="song-details-section">
-            <h3>Task ID</h3>
-            <code>${song.task_id || 'Not available'}</code>
-        </div>
-    `;
-    
-    // Show modal
-    modal.classList.add('active');
-}
-
 // --- Initialize Database Connection ---
 function initDatabase() {
     // Initialize WebsimSocket
@@ -214,17 +87,6 @@ function initDatabase() {
     // Subscribe to song collection changes
     room.collection('song').subscribe(songs => {
         renderGallerySongs(songs);
-    });
-    
-    // Initialize detailed view modal if enabled
-    if (GALLERY_ENABLE_DETAILED_VIEW) {
-        initDetailedView();
-    }
-    
-    // Subscribe to 'like' collection to track user likes
-    room.collection('like').subscribe(() => {
-        // When likes change, we don't need to do anything specific
-        // as the song collection update will trigger UI refresh
     });
 }
 
@@ -262,9 +124,6 @@ function renderGallerySongs(songs) {
     // Clear container
     galleryContainer.innerHTML = '';
     
-    // Get all likes by current user for checking
-    const userLikes = room.collection('like').getList();
-    
     // Render each song card
     sortedSongs.forEach(song => {
         const songCard = document.createElement('div');
@@ -294,6 +153,38 @@ function renderGallerySongs(songs) {
             });
         }
         
+        // Add song details (if enabled in config)
+        if (SHOW_SONG_DETAILS && (song.prompt || song.lyrics)) {
+            const detailsContainer = document.createElement('div');
+            detailsContainer.className = 'song-card-details';
+            
+            if (song.prompt) {
+                const promptDiv = document.createElement('div');
+                promptDiv.className = 'song-detail';
+                promptDiv.innerHTML = `<strong>Prompt:</strong> ${song.prompt}`;
+                detailsContainer.appendChild(promptDiv);
+            }
+            
+            if (song.lyrics) {
+                const lyricsDiv = document.createElement('div');
+                lyricsDiv.className = 'song-detail';
+                const lyricsPreview = song.lyrics.length > LYRICS_PREVIEW_LENGTH ? 
+                    song.lyrics.substring(0, LYRICS_PREVIEW_LENGTH) + '...' : 
+                    song.lyrics;
+                lyricsDiv.innerHTML = `<strong>Lyrics:</strong> <span class="lyrics-preview">${lyricsPreview}</span>`;
+                detailsContainer.appendChild(lyricsDiv);
+            }
+            
+            if (SHOW_PROMPT_STRENGTH && song.prompt_strength) {
+                const strengthDiv = document.createElement('div');
+                strengthDiv.className = 'song-detail';
+                strengthDiv.innerHTML = `<strong>Prompt Strength:</strong> ${song.prompt_strength}`;
+                detailsContainer.appendChild(strengthDiv);
+            }
+            
+            songCard.appendChild(detailsContainer);
+        }
+        
         // Create audio player
         const audio = document.createElement('audio');
         audio.controls = true;
@@ -303,26 +194,25 @@ function renderGallerySongs(songs) {
         const controls = document.createElement('div');
         controls.className = 'song-card-controls';
         
-        // Check if user has already liked this song
-        const hasUserLiked = userLikes.some(like => like.song_id === song.id);
+        // Add download button if enabled
+        if (ENABLE_SONG_DOWNLOADS) {
+            const downloadButton = document.createElement('a');
+            downloadButton.href = song.audio_url;
+            downloadButton.className = 'song-download-button';
+            downloadButton.innerHTML = 'Download';
+            downloadButton.download = `song-${song.id}.${song.output_format || 'ogg'}`;
+            controls.appendChild(downloadButton);
+        }
         
         // Create like button if enabled
         if (GALLERY_ENABLE_LIKES) {
             const likeButton = document.createElement('div');
-            likeButton.className = `song-card-like ${hasUserLiked ? 'liked' : ''}`;
+            likeButton.className = `song-card-like ${song.liked ? 'liked' : ''}`;
             likeButton.innerHTML = `<span class="like-icon">♥</span> <span class="like-count">${song.likes || 0}</span>`;
             
-            likeButton.addEventListener('click', async (e) => {
-                e.stopPropagation(); // Prevent card click event from firing
-                
-                // Check if one-like-per-user is enabled and user already liked this song
-                if (GALLERY_LIKES_ONCE_PER_USER && hasUserLiked) {
-                    console.log('User already liked this song');
-                    return; // Don't allow multiple likes from same user
-                }
-                
-                // Only allow liking if not already liked
-                if (!hasUserLiked) {
+            likeButton.addEventListener('click', async () => {
+                // Toggle like status
+                if (!song.liked) {
                     // Add like
                     await room.collection('like').create({
                         song_id: song.id
@@ -350,13 +240,6 @@ function renderGallerySongs(songs) {
         songCard.appendChild(audio);
         songCard.appendChild(controls);
         
-        // Add click handler for detailed view
-        if (GALLERY_ENABLE_DETAILED_VIEW) {
-            songCard.addEventListener('click', () => {
-                showSongDetails(song);
-            });
-        }
-        
         // Add card to container
         galleryContainer.appendChild(songCard);
     });
@@ -365,15 +248,20 @@ function renderGallerySongs(songs) {
 // Function to save a song to the database
 async function saveSongToDatabase(songData) {
     try {
-        // Create new song record
+        // Create new song record with enhanced metadata
         const song = await room.collection('song').create({
             title: songData.title || `Song ${Math.floor(Math.random() * 1000)}`,
             audio_url: songData.audio_url,
             tags: songData.tags || [],
             prompt: songData.prompt || '',
-            lyrics: songData.lyrics || '', // Add lyrics field
+            lyrics: songData.lyrics || '',
+            instrumental: songData.instrumental || false,
+            prompt_strength: songData.prompt_strength || DEFAULT_PROMPT_STRENGTH,
+            seed: songData.seed || null,
+            output_format: songData.output_format || DEFAULT_OUTPUT_FORMAT,
             likes: 0,
-            task_id: songData.task_id
+            task_id: songData.task_id,
+            task_type: songData.task_type || 'generate'
         });
         
         console.log('Saved song to database:', song);
@@ -483,7 +371,7 @@ export const MAX_TASK_STORAGE = 50;
 /* @tweakable Default tags to use if no tags are provided */
 export const DEFAULT_TAGS = ["sonauto", "ai-generated"];
 
-// Function to store task tags when a task is submitted
+// Function to store task data when a task is submitted
 function storeTaskData(taskId, type, payload) {
     if (!ENABLE_TASK_STORAGE) return;
     
@@ -492,7 +380,11 @@ function storeTaskData(taskId, type, payload) {
         type,
         tags: payload.tags || DEFAULT_TAGS,
         prompt: payload.prompt || '',
-        lyrics: payload.lyrics || ''
+        lyrics: payload.lyrics || '',
+        instrumentalSetting: payload.instrumental || false,
+        promptStrength: payload.prompt_strength || DEFAULT_PROMPT_STRENGTH,
+        seed: payload.seed || null,
+        outputFormat: payload.output_format || DEFAULT_OUTPUT_FORMAT
     };
     
     // Limit storage size by removing oldest entries if needed
@@ -510,6 +402,10 @@ function getTaskTags(taskId) {
 
 function getTaskPrompt(taskId) {
     return taskData[taskId]?.prompt || '';
+}
+
+function getTaskData(taskId) {
+    return taskData[taskId] || {};
 }
 
 // --- Function to Send Requests via WebSocket ---
@@ -593,13 +489,22 @@ function updateStatusDisplay(data) {
             a.rel = 'noopener noreferrer';
             songLinksDiv.appendChild(a);
             
-            // Save the song to the database
+            // Get complete task data
+            const taskDataObj = getTaskData(data.task_id);
+            
+            // Save the song to the database with complete metadata
             saveSongToDatabase({
                 title: `Song from ${new Date().toLocaleString()}`,
                 audio_url: url,
-                tags: getTaskTags(data.task_id),
-                prompt: getTaskPrompt(data.task_id),
-                task_id: data.task_id
+                tags: taskDataObj.tags || getTaskTags(data.task_id),
+                prompt: taskDataObj.prompt || getTaskPrompt(data.task_id),
+                lyrics: taskDataObj.lyrics || '',
+                instrumental: taskDataObj.instrumentalSetting || false,
+                prompt_strength: taskDataObj.promptStrength || DEFAULT_PROMPT_STRENGTH,
+                seed: taskDataObj.seed || null,
+                output_format: taskDataObj.outputFormat || DEFAULT_OUTPUT_FORMAT,
+                task_id: data.task_id,
+                task_type: taskDataObj.type || 'generate'
             });
         });
     } else if (data.status === 'FAILURE') {
