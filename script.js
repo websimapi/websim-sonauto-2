@@ -1,4 +1,4 @@
-import { API_BASE_URL, DEFAULT_PROMPT_STRENGTH, WEBSOCKET_URL, STATUS_POLL_INTERVAL, DEFAULT_NUM_SONGS, DEFAULT_OUTPUT_FORMAT, GALLERY_TITLE, GALLERY_MAX_DISPLAY, GALLERY_SORT_NEWEST_FIRST, GALLERY_ENABLE_LIKES, GALLERY_LIKES_ONCE_PER_USER, GALLERY_ENABLE_DETAILED_VIEW, DETAILED_VIEW_HEIGHT, DETAILED_VIEW_WIDTH } from './config.js';
+import { API_BASE_URL, DEFAULT_PROMPT_STRENGTH, WEBSOCKET_URL, STATUS_POLL_INTERVAL, DEFAULT_NUM_SONGS, DEFAULT_OUTPUT_FORMAT, GALLERY_TITLE, GALLERY_MAX_DISPLAY, GALLERY_SORT_NEWEST_FIRST, GALLERY_ENABLE_LIKES, GALLERY_LIKES_ONCE_PER_USER, GALLERY_ENABLE_DETAILED_VIEW, DETAILED_VIEW_HEIGHT, DETAILED_VIEW_WIDTH, ATTRIBUTION_TEXT, ATTRIBUTION_BACKGROUND_COLOR, ATTRIBUTION_TEXT_COLOR, ATTRIBUTION_FONT_SIZE, ATTRIBUTION_PADDING, ATTRIBUTION_BORDER_RADIUS } from './config.js';
 import { io } from "socket.io-client";
 
 // --- Socket.IO Connection ---
@@ -1314,6 +1314,20 @@ if (tabContents.length > 0) {
     tabContents[0].classList.add('active');
 }
 
+// Configure attribution link based on config.js values
+function configureAttributionLink() {
+    const attributionLink = document.getElementById('attribution-link');
+    if (attributionLink) {
+        attributionLink.textContent = ATTRIBUTION_TEXT;
+        attributionLink.style.backgroundColor = ATTRIBUTION_BACKGROUND_COLOR;
+        attributionLink.style.color = ATTRIBUTION_TEXT_COLOR;
+        attributionLink.style.fontSize = `${ATTRIBUTION_FONT_SIZE}px`;
+        attributionLink.style.padding = ATTRIBUTION_PADDING;
+        attributionLink.style.borderRadius = `${ATTRIBUTION_BORDER_RADIUS}px`;
+    }
+}
+
 // Initialize WebSocket connection and database on load
 setupWebSocket();
 initDatabase();
+configureAttributionLink();

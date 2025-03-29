@@ -71,3 +71,21 @@ export const GENERATION_PARAM_PRIORITY = ["lyrics", "prompt", "tags"];
 
 /* @tweakable Maximum number of content parameters to include in API calls */
 export const MAX_CONTENT_PARAMS = 2;
+
+/* @tweakable Attribution link text */
+export const ATTRIBUTION_TEXT = "Powered by Sonauto";
+
+/* @tweakable Attribution link background color */
+export const ATTRIBUTION_BACKGROUND_COLOR = "#5a4fcf";
+
+/* @tweakable Attribution link text color */
+export const ATTRIBUTION_TEXT_COLOR = "white";
+
+/* @tweakable Attribution link font size (in px) */
+export const ATTRIBUTION_FONT_SIZE = 14;
+
+/* @tweakable Attribution link padding (in px) */
+export const ATTRIBUTION_PADDING = "8px 15px";
+
+/* @tweakable Attribution link border radius (in px) */
+export const ATTRIBUTION_BORDER_RADIUS = 4;

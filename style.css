@@ -179,6 +179,27 @@ pre code {
      color: #333;
 }
 
+.attribution-link {
+    position: fixed;
+    bottom: 15px;
+    right: 15px;
+    padding: 8px 15px;
+    background-color: #5a4fcf;
+    color: white;
+    text-decoration: none;
+    border-radius: 4px;
+    font-size: 14px;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
+    z-index: 1000;
+    transition: all 0.3s ease;
+}
+
+.attribution-link:hover {
+    background-color: #413a9a;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+}
+
 #status-updates p {
     margin: 5px 0;
     padding: 8px;
