@@ -14,6 +14,10 @@
     }
     </script>
     <script src="/websim.js"></script>
+    <!-- Load JSZip and FileSaver libraries -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.0/FileSaver.min.js"></script>
+    <!-- Load the main script module AFTER libraries -->
     <script type="module" src="script.js"></script>
 </head>
 <body>
@@ -100,6 +104,11 @@
                 <div class="response-output" id="generate-response">
                     <h4>Response / Status:</h4>
                     <pre><code>{}</code></pre>
+                    <div class="task-status-history"> 
+                         <h4>Task Status History:</h4>
+                         <div class="status-updates-list"></div>
+                    </div>
+                    <div class="task-song-links"></div> 
                 </div>
             </div>
 
@@ -164,6 +173,7 @@
                     <input type="number" id="extend-duration" step="0.1" min="0" max="85.0" placeholder="45.0">
                     <label for="extend-crop-duration">Crop Duration (seconds, default: 0.0):</label>
                     <input type="number" id="extend-crop-duration" step="0.1" min="0" value="0.0">
+
                     <button type="submit">Extend Song</button>
                 </form>
                 <div class="code-samples">
@@ -176,6 +186,11 @@
                 <div class="response-output" id="extend-response">
                     <h4>Response / Status:</h4>
                     <pre><code>{}</code></pre>
+                    <div class="task-status-history"> 
+                         <h4>Task Status History:</h4>
+                         <div class="status-updates-list"></div>
+                    </div>
+                    <div class="task-song-links"></div> 
                 </div>
             </div>
 
@@ -183,7 +198,7 @@
                 <h3>POST /generations/inpaint (via WebSocket)</h3>
                 <p>Replace sections of an existing audio. Audio files sent via WebSocket if uploaded.</p>
                 <form id="inpaint-form">
-                    <label for="inpaint-audio-source">Audio Source:</label>
+                     <label for="inpaint-audio-source">Audio Source:</label>
                     <select id="inpaint-audio-source">
                         <option value="url">URL</option>
                         <option value="upload">Upload File</option>
@@ -249,6 +264,11 @@
                 <div class="response-output" id="inpaint-response">
                     <h4>Response / Status:</h4>
                     <pre><code>{}</code></pre>
+                     <div class="task-status-history"> 
+                         <h4>Task Status History:</h4>
+                         <div class="status-updates-list"></div>
+                    </div>
+                    <div class="task-song-links"></div> 
                 </div>
             </div>
 
@@ -264,8 +284,8 @@
                     <h4>Latest Status Data:</h4>
                     <pre><code>{}</code></pre>
                     <h4>Status History:</h4>
-                    <div id="status-updates"></div>
-                    <div id="song-links"></div>
+                    <div id="status-updates"></div> 
+                    <div id="song-links"></div> 
                 </div>
             </div>
 
@@ -301,8 +321,7 @@
         </section>
     </div>
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.0/FileSaver.min.js"></script>
+    <!-- Libraries moved to head -->
 <script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
 </body>
 </html>

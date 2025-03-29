@@ -271,7 +271,7 @@ pre code {
     cursor: not-allowed;
 }
 
-#status-updates p[class^="status-"] { /* More specific selector */
+#status-updates p[class^="status-"] { 
     margin: 5px 0;
     padding: 8px;
     border-radius: 4px;
@@ -296,6 +296,71 @@ pre code {
 #status-updates .status-TRANSCRIBE_DONE {
     background-color: #fdfdfe; /* Lighter grey for transcribe steps */
     border: 1px solid #eee; /* Add subtle border to transcribe steps */
+}
+
+.task-status-history {
+    margin-top: 15px;
+    padding-top: 15px;
+    border-top: 1px dashed #ccc;
+}
+
+.task-status-history h4 {
+    margin-top: 0;
+    margin-bottom: 10px;
+    color: #333;
+    font-size: 1em; /* Match other h4s */
+}
+
+.status-updates-list {
+    /* Styles specific to the list itself, if any */
+}
+
+.status-updates-list p[class^="status-"] { 
+    margin: 5px 0;
+    padding: 8px;
+    border-radius: 4px;
+    word-wrap: break-word;
+    transition: background-color 0.3s ease;
+    font-size: 0.9em; 
+}
+.status-updates-list .status-RECEIVED { background-color: #e0e0e0; }
+.status-updates-list .status-PROMPT { background-color: #fff3cd; }
+.status-updates-list .status-TASK_SENT { background-color: #cce5ff; }
+.status-updates-list .status-GENERATE_TASK_STARTED { background-color: #d4edda; }
+.status-updates-list .status-LOADING_SOURCE { background-color: #f8d7da; }
+.status-updates-list .status-BEGINNING_GENERATION { background-color: #d1ecf1; }
+.status-updates-list .status-GENERATING { background-color: #e2e3e5; animation: pulse 1.5s infinite ease-in-out; }
+.status-updates-list .status-DECOMPRESSING { background-color: #d6d8db; }
+.status-updates-list .status-SAVING { background-color: #c3e6cb; }
+.status-updates-list .status-SUCCESS { background-color: #a3cfbb; font-weight: bold; }
+.status-updates-list .status-FAILURE { background-color: #f5c6cb; font-weight: bold; color: #721c24;}
+.status-updates-list .status-TRANSCRIBE_TASK_STARTED,
+.status-updates-list .status-TRANSCRIBE_STAGE_1,
+.status-updates-list .status-TRANSCRIBE_STAGE_2,
+.status-updates-list .status-TRANSCRIBE_STAGE_3,
+.status-updates-list .status-TRANSCRIBE_DONE {
+    background-color: #fdfdfe;
+    border: 1px solid #eee;
+}
+
+.task-song-links {
+    margin-top: 10px; /* Add some space above the links */
+}
+
+.task-song-links a { 
+    display: block;
+    margin-top: 10px;
+    padding: 10px;
+    background-color: #d4edda;
+    color: #155724;
+    border-radius: 4px;
+    text-decoration: none;
+    font-weight: bold;
+    text-align: center;
+    font-size: 0.9em; 
+}
+.task-song-links a:hover {
+    background-color: #c3e6cb;
 }
 
 @keyframes pulse {

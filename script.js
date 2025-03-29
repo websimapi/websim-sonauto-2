@@ -1,4 +1,14 @@
-import { API_BASE_URL, DEFAULT_PROMPT_STRENGTH, WEBSOCKET_URL, STATUS_POLL_INTERVAL, DEFAULT_NUM_SONGS, DEFAULT_OUTPUT_FORMAT, SONG_COLLECTION_TYPE, GALLERY_ITEMS_PER_PAGE } from './config.js';
+import {
+    API_BASE_URL,
+    DEFAULT_PROMPT_STRENGTH,
+    WEBSOCKET_URL,
+    STATUS_POLL_INTERVAL,
+    DEFAULT_NUM_SONGS,
+    DEFAULT_OUTPUT_FORMAT,
+    SONG_COLLECTION_TYPE,
+    GALLERY_ITEMS_PER_PAGE,
+    STALE_TASK_CLEANUP_THRESHOLD
+} from './config.js';
 import { io } from "socket.io-client";
 
 // --- Websim Database ---
@@ -15,22 +25,23 @@ const tabButtons = document.querySelectorAll('.tab-button');
 const tabContents = document.querySelectorAll('.tab-content');
 
 const generateForm = document.getElementById('generate-form');
-const generateResponseOutput = document.getElementById('generate-response').querySelector('code');
+const generateResponseArea = document.getElementById('generate-response'); // Parent div
 
 const extendForm = document.getElementById('extend-form');
 const extendAudioSourceSelect = document.getElementById('extend-audio-source');
 const extendAudioUrlGroup = document.getElementById('extend-audio-url-group');
 const extendAudioUploadGroup = document.getElementById('extend-audio-upload-group');
-const extendResponseOutput = document.getElementById('extend-response').querySelector('code');
+const extendResponseArea = document.getElementById('extend-response'); // Parent div
 
 const inpaintForm = document.getElementById('inpaint-form');
 const inpaintAudioSourceSelect = document.getElementById('inpaint-audio-source');
 const inpaintAudioUrlGroup = document.getElementById('inpaint-audio-url-group');
 const inpaintAudioUploadGroup = document.getElementById('inpaint-audio-upload-group');
-const inpaintResponseOutput = document.getElementById('inpaint-response').querySelector('code');
+const inpaintResponseArea = document.getElementById('inpaint-response'); // Parent div
 
 const statusForm = document.getElementById('status-form');
-const statusResponseOutput = document.getElementById('status-response').querySelector('code');
+const statusResponseArea = document.getElementById('status-response'); // Parent div for main status tab
+const statusResponseOutput = statusResponseArea.querySelector('code');
 const statusUpdatesDiv = document.getElementById('status-updates');
 const songLinksDiv = document.getElementById('song-links');
 const statusTaskIdInput = document.getElementById('status-task-id'); // Get the input field
@@ -46,7 +57,6 @@ function getApiKey() {
 }
 
 function displayResponse(outputElement, data) {
-    // Ensure outputElement exists before setting textContent
     if (outputElement) {
         outputElement.textContent = JSON.stringify(data, null, 2);
     } else {
@@ -54,15 +64,20 @@ function displayResponse(outputElement, data) {
     }
 }
 
-function displayError(outputElement, errorData) {
+function displayError(responseAreaDiv, errorData) {
     console.error("API/Socket Error:", errorData);
     const message = errorData.message || errorData.error || 'An unknown error occurred.';
     const detail = errorData.detail ? `\nDetail: ${JSON.stringify(errorData.detail)}` : '';
-    // Ensure outputElement exists before setting textContent
+    const outputElement = responseAreaDiv?.querySelector('code');
     if (outputElement) {
         outputElement.textContent = `Error: ${message}${detail}`;
+        // Clear associated status history and links on error
+        const historyList = responseAreaDiv.querySelector('.status-updates-list');
+        const linksList = responseAreaDiv.querySelector('.task-song-links');
+        if (historyList) historyList.innerHTML = '<p style="color: red;">Task failed or encountered an error.</p>';
+        if (linksList) linksList.innerHTML = '';
     } else {
-        console.warn("Attempted to display error in a non-existent element. Error:", message, detail);
+        console.warn("Attempted to display error in a non-existent response area. Error:", message, detail);
     }
 }
 
@@ -82,142 +97,173 @@ async function readFileAsBase64(file) {
     });
 }
 
-// Temporary store for associating task IDs with their original request payloads
+// Store for associating task IDs with their original request payload and response area
+// Structure: { taskId: { payload: {...}, responseAreaId: '...', timestamp: Date.now() } }
+// Temp Structure during submission: { temp_responseAreaId: { payload: {...}, timestamp: Date.now() } }
 let activeTasks = {};
 
 // --- WebSocket Setup and Event Handling ---
 function setupWebSocket() {
-    // Disconnect previous socket if exists
     if (socket && socket.connected) {
         socket.disconnect();
     }
 
     console.log(`Attempting to connect to WebSocket at ${WEBSOCKET_URL}...`);
-    // Explicitly allow transports, starting with websocket
     socket = io(WEBSOCKET_URL, {
-        transports: ['websocket', 'polling'] // Try WebSocket first, fallback to polling
+        transports: ['websocket', 'polling']
     });
 
     socket.on('connect', () => {
         console.log('WebSocket connected successfully. ID:', socket.id);
-        // Maybe update UI to show connected status
     });
 
     socket.on('disconnect', (reason) => {
         console.log('WebSocket disconnected:', reason);
-        // Maybe update UI to show disconnected status
-        // Optionally attempt reconnection or notify user
     });
 
     socket.on('connect_error', (error) => {
         console.error('WebSocket connection error:', error);
-        displayError(generateResponseOutput, { message: `WebSocket connection failed: ${error.message}. Ensure the backend proxy is running and accessible at ${WEBSOCKET_URL}. Check browser console for details.`});
-        // Display error prominently, maybe disable forms
+        displayError(generateResponseArea, { message: `WebSocket connection failed: ${error.message}. Ensure the backend proxy is running and accessible at ${WEBSOCKET_URL}. Check browser console for details.`});
     });
 
-    // --- Generic Response/Error Handling ---
+    // --- Task Submission Response Handling ---
     socket.on('task_response', (data) => {
         console.log('Received task_response:', data);
-        let outputElement;
-        let formId; // Store the ID of the form's response area to associate payload
+        let responseAreaId;
+        let responseAreaDiv;
         switch (data.requestType) {
-            case 'generate':
-                outputElement = generateResponseOutput;
-                formId = 'generate-response'; // Match the ID of the response div
-                break;
-            case 'extend':
-                outputElement = extendResponseOutput;
-                formId = 'extend-response';
-                break;
-            case 'inpaint':
-                outputElement = inpaintResponseOutput;
-                formId = 'inpaint-response';
-                break;
+            case 'generate': responseAreaId = 'generate-response'; break;
+            case 'extend': responseAreaId = 'extend-response'; break;
+            case 'inpaint': responseAreaId = 'inpaint-response'; break;
             default: console.warn("Unknown task type in response:", data.requestType); return;
         }
+        responseAreaDiv = document.getElementById(responseAreaId);
+        const outputElement = responseAreaDiv?.querySelector('code');
+
+        if (!outputElement) {
+            console.warn(`Could not find output element for response area ID: ${responseAreaId}`);
+            return;
+        }
+
         displayResponse(outputElement, data.response);
 
-        // If a task_id is returned, populate status form, start status check,
-        // and store the original payload associated with this task_id
+        // Clear previous status history for this tab
+        const historyList = responseAreaDiv?.querySelector('.status-updates-list');
+        const linksList = responseAreaDiv?.querySelector('.task-song-links');
+        if (historyList) historyList.innerHTML = '';
+        if (linksList) linksList.innerHTML = '';
+
+        // Retrieve the payload stored temporarily using the responseAreaId
+        const tempKey = `temp_${responseAreaId}`;
+        const tempTaskEntry = activeTasks[tempKey]; // Retrieve using temp key
+
+        // If a task_id is returned, store association and request status updates
         if (data.response && data.response.task_id) {
             const taskId = data.response.task_id;
-            statusTaskIdInput.value = taskId;
 
-            // Retrieve the payload stored temporarily by submitTask using the formId
-            const originalPayload = activeTasks[formId];
-            if (originalPayload) {
-                activeTasks[taskId] = { payload: originalPayload, timestamp: Date.now() }; // Store payload against task ID
-                delete activeTasks[formId]; // Clean up temporary storage
-                console.log(`Associated payload with taskId ${taskId}`, activeTasks[taskId]);
+            if (tempTaskEntry) {
+                activeTasks[taskId] = {
+                    payload: tempTaskEntry.payload, // Get payload from temp entry
+                    responseAreaId: responseAreaId, // Store the ID of the parent response div
+                    timestamp: Date.now() // Use current time for the actual task entry
+                };
+                delete activeTasks[tempKey]; // Clean up temporary storage
+                console.log(`Associated payload and response area ${responseAreaId} with taskId ${taskId}`, activeTasks[taskId]);
+
+                // Automatically request status updates for this new task
+                requestStatusUpdates(taskId); // Tell backend to start sending updates
             } else {
-                console.warn(`Could not find original payload for form ${formId} to associate with taskId ${taskId}`);
+                console.warn(`Could not find temporary payload entry for ${tempKey} to associate with taskId ${taskId}`);
             }
-
-            // Automatically request status updates for this new task
-            requestStatusUpdates(taskId);
+        } else if (data.response && !data.response.task_id) {
+             // Handle cases where task creation might fail immediately
+             displayError(responseAreaDiv, { message: "Task creation failed or did not return a task ID.", detail: data.response });
+             delete activeTasks[tempKey]; // Clean up temp storage
         }
     });
 
+    // --- Status Update Handling ---
     socket.on('status_update', (data) => {
         console.log('Received status_update:', data);
-        const currentTaskIdInForm = statusTaskIdInput.value;
-        if (data.taskId === currentTaskIdInForm) {
-            displayResponse(statusResponseOutput, data.statusData);
-            updateStatusDisplay(data.statusData); // Update the history/links part
-        } else {
-            console.log(`Status update for ${data.taskId} ignored, currently viewing ${currentTaskIdInForm}`);
+        const taskId = data.taskId;
+        const statusData = data.statusData;
+
+        if (!taskId || !statusData) {
+            console.warn("Received incomplete status update data:", data);
+            return;
         }
 
-        // Check if task succeeded and save to database
-        if (data.statusData && data.statusData.status === 'SUCCESS') {
-            const taskDetails = activeTasks[data.taskId];
-            if (taskDetails) {
-                console.log(`Task ${data.taskId} succeeded. Saving to database with details:`, data.statusData, taskDetails.payload);
-                saveSongToDatabase(data.statusData, taskDetails.payload);
-                delete activeTasks[data.taskId]; // Clean up after saving
+        // --- Update the specific tab's status display if it's an active task ---
+        const taskDetails = activeTasks[taskId];
+        if (taskDetails && taskDetails.responseAreaId) {
+            const responseAreaDiv = document.getElementById(taskDetails.responseAreaId);
+            if (responseAreaDiv) {
+                displayTaskStatusUpdate(responseAreaDiv, statusData);
             } else {
-                console.warn(`Task ${data.taskId} succeeded but no original payload found. Cannot save full details to DB.`);
-                // Optionally save with partial info if desired
-                saveSongToDatabase(data.statusData, null);
-                delete activeTasks[data.taskId]; // Still clean up
+                console.warn(`Could not find response area div with ID: ${taskDetails.responseAreaId} for task ${taskId}`);
             }
-        } else if (data.statusData && data.statusData.status === 'FAILURE') {
+        }
+
+        // --- Update the main "Check Status" tab if it's the currently viewed task ---
+        const currentTaskIdInForm = statusTaskIdInput.value;
+        if (taskId === currentTaskIdInForm) {
+            displayResponse(statusResponseOutput, statusData); // Update the main JSON display
+            updateMainStatusDisplay(statusData); // Update the history/links in the main status tab
+        }
+
+        // --- Save to Database on Success or Cleanup on Final State ---
+        if (statusData.status === 'SUCCESS') {
+            if (taskDetails) {
+                console.log(`Task ${taskId} succeeded. Saving to database with details:`, statusData, taskDetails.payload);
+                saveSongToDatabase(statusData, taskDetails.payload); // Use payload from activeTasks
+                delete activeTasks[taskId]; // Clean up after saving
+            } else {
+                console.warn(`Task ${taskId} succeeded but no tracked details found in activeTasks. Cannot save full details to DB, but attempting partial save.`);
+                 saveSongToDatabase(statusData, null); // Save without original payload
+            }
+        } else if (statusData.status === 'FAILURE') {
             // Clean up failed task entry
-            delete activeTasks[data.taskId];
-            console.log(`Task ${data.taskId} failed. Removed from active tasks.`);
+            if (activeTasks[taskId]) {
+                console.log(`Task ${taskId} failed. Removing from active tasks.`);
+                delete activeTasks[taskId];
+            }
         }
     });
 
+    // --- API Error Handling ---
     socket.on('api_error', (errorData) => {
         console.error('Received API Error:', errorData);
-        let outputElement;
-        // Attempt to determine which request caused the error, fallback to a general area
-        // Note: This relies on the backend sending back the original request type.
-        switch (errorData.requestType) {
-            case 'generate': outputElement = generateResponseOutput; break;
-            case 'extend': outputElement = extendResponseOutput; break;
-            case 'inpaint': outputElement = inpaintResponseOutput; break;
-            case 'status': outputElement = statusResponseOutput; break;
-            default:
-                console.warn("API error for unknown request type:", errorData.requestType, "Displaying in generate tab.");
-                outputElement = generateResponseOutput; // Default display area
-        }
-        if (errorData.context === 'status_polling') {
-            outputElement = statusResponseOutput; // Errors during status polling go to the status tab
-            statusUpdatesDiv.innerHTML = '<p style="color: red;">Error fetching status updates.</p>';
+        let responseAreaDiv; // The parent response div
+
+        // Try to find the correct tab based on context or requestType
+        const taskId = errorData.taskId;
+        if (taskId && activeTasks[taskId] && activeTasks[taskId].responseAreaId) {
+            responseAreaDiv = document.getElementById(activeTasks[taskId].responseAreaId);
+        } else if (errorData.requestType) {
+             // Fallback to requestType if taskId mapping isn't available
+            switch (errorData.requestType) {
+                case 'generate': responseAreaDiv = generateResponseArea; break;
+                case 'extend': responseAreaDiv = extendResponseArea; break;
+                case 'inpaint': responseAreaDiv = inpaintResponseArea; break;
+                case 'status': responseAreaDiv = statusResponseArea; break; // Errors specifically from status requests go here
+                default: responseAreaDiv = generateResponseArea; // Default display area
+            }
+        } else {
+             responseAreaDiv = generateResponseArea; // Ultimate fallback
         }
 
-        displayError(outputElement, errorData); // Use the centralized error display
-        // If the error relates to a specific task, maybe clean up activeTasks
-        if (errorData.taskId && activeTasks[errorData.taskId]) {
-            console.warn(`API error related to task ${errorData.taskId}. Removing from active tasks.`);
-            delete activeTasks[errorData.taskId];
+        displayError(responseAreaDiv, errorData); // Use the centralized error display
+
+        // Clean up associated active task if the error relates to a specific task
+        if (taskId && activeTasks[taskId]) {
+            console.warn(`API error related to task ${taskId}. Removing from active tasks.`);
+            delete activeTasks[taskId];
         }
     });
 }
 
-// --- Function to Send Requests via WebSocket ---
-function submitTask(type, payload, outputElement) {
+// --- Function to Send Task Submission Requests via WebSocket ---
+function submitTask(type, payload, responseAreaDiv) { // Takes the parent response div
     const apiKey = getApiKey();
     if (!apiKey) {
         alert("Please enter your API Key.");
@@ -228,12 +274,20 @@ function submitTask(type, payload, outputElement) {
         return;
     }
 
-    outputElement.textContent = 'Sending request via WebSocket...';
+    const outputElement = responseAreaDiv.querySelector('code');
+    const historyList = responseAreaDiv.querySelector('.status-updates-list');
+    const linksList = responseAreaDiv.querySelector('.task-song-links');
+
+    // Clear previous output and history for this specific tab
+    if (outputElement) outputElement.textContent = 'Sending request via WebSocket...';
+    if (historyList) historyList.innerHTML = '';
+    if (linksList) linksList.innerHTML = '';
+
     console.log(`Emitting '${type}_task':`, { apiKey: "key_hidden", payload }); // Avoid logging key
 
-    // Store the payload temporarily, keyed by the output element's ID
-    // This will be associated with the task_id when the response comes back
-    activeTasks[outputElement.parentElement.id] = payload; // Use parent ID (e.g., 'generate-response')
+    // Store the payload temporarily, keyed by a temporary identifier based on the response area ID
+    // This will be associated with the task_id when the 'task_response' comes back
+    activeTasks[`temp_${responseAreaDiv.id}`] = { payload: payload, timestamp: Date.now() };
 
     socket.emit('submit_task', {
         type: type,
@@ -242,26 +296,28 @@ function submitTask(type, payload, outputElement) {
     });
 }
 
-// --- Function to Request Status Updates ---
+// --- Function to Tell Backend to Start/Switch Status Updates ---
 function requestStatusUpdates(taskId) {
     const apiKey = getApiKey();
     if (!apiKey) {
-        alert("Please enter your API Key to check status.");
+        console.warn("API Key missing, cannot request status updates.");
         return;
     }
     if (!taskId) {
-        alert("Please enter a Task ID to check status.");
+        console.warn("Task ID missing, cannot request status updates.");
         return;
     }
     if (!socket || !socket.connected) {
-        alert("WebSocket is not connected. Please ensure the backend is running and refresh the page.");
+        console.warn("WebSocket is not connected, cannot request status updates.");
         return;
     }
 
-    // Clear previous results when requesting a new task's status
-    statusResponseOutput.textContent = 'Requesting status updates...';
-    statusUpdatesDiv.innerHTML = '';
-    songLinksDiv.innerHTML = '';
+    // When explicitly requesting from the Status Tab form, clear the main status display FIRST
+    if (document.activeElement && document.activeElement.closest('form') === statusForm) {
+        statusResponseOutput.textContent = 'Requesting status updates...';
+        statusUpdatesDiv.innerHTML = '';
+        songLinksDiv.innerHTML = '';
+    }
 
     console.log(`Emitting 'get_status':`, { taskId });
     socket.emit('get_status', {
@@ -286,13 +342,13 @@ async function saveSongToDatabase(statusData, originalPayload) {
         const recordData = {
             taskId: taskId,
             songUrl: url,
+            // Safely access payload properties, providing defaults or null
             prompt: originalPayload?.prompt || null,
             tags: originalPayload?.tags || [],
             lyrics: originalPayload?.lyrics || null,
             instrumental: originalPayload?.instrumental || false,
             seed: originalPayload?.seed || null,
-            // Add other relevant fields from originalPayload if needed
-            // username and created_at are added automatically by WebsimSocket
+            // Add other relevant fields from originalPayload if needed and available
         };
 
         try {
@@ -300,7 +356,6 @@ async function saveSongToDatabase(statusData, originalPayload) {
             console.log("Song record created successfully:", createdRecord);
         } catch (error) {
             console.error("Error creating song record in database:", error, "Data:", recordData);
-            // Optionally notify the user
         }
     }
 }
@@ -311,14 +366,10 @@ async function saveSongToDatabase(statusData, originalPayload) {
 tabButtons.forEach(button => {
     button.addEventListener('click', () => {
         const targetId = button.dataset.target;
-
-        // Deactivate all buttons and content
         tabButtons.forEach(btn => btn.classList.remove('active'));
         tabContents.forEach(content => content.classList.remove('active'));
-
-        // Activate the clicked button and corresponding content
         button.classList.add('active');
-        document.getElementById(targetId).classList.add('active');
+        document.getElementById(targetId)?.classList.add('active');
     });
 });
 
@@ -327,19 +378,15 @@ function handleOutputFormatChange(formatSelectId, bitRateSelectId) {
     const formatSelect = document.getElementById(formatSelectId);
     const bitRateSelect = document.getElementById(bitRateSelectId);
     if (formatSelect && bitRateSelect) {
-        formatSelect.addEventListener('change', () => {
+        const updateBitRateState = () => {
             const selectedFormat = formatSelect.value;
             bitRateSelect.disabled = !(selectedFormat === 'mp3' || selectedFormat === 'm4a');
             if (bitRateSelect.disabled) {
-                bitRateSelect.value = ''; // Reset bit rate if disabled
+                bitRateSelect.value = '';
             }
-        });
-        // Initial check
-        const initialFormat = formatSelect.value;
-        bitRateSelect.disabled = !(initialFormat === 'mp3' || initialFormat === 'm4a');
-        if (bitRateSelect.disabled) {
-            bitRateSelect.value = ''; // Reset bit rate if disabled
-        }
+        };
+        formatSelect.addEventListener('change', updateBitRateState);
+        updateBitRateState(); // Initial check
     }
 }
 handleOutputFormatChange('generate-output-format', 'generate-output-bit-rate');
@@ -353,23 +400,19 @@ function handleAudioSourceChange(sourceSelectId, urlGroupId, uploadGroupId) {
     const uploadGroup = document.getElementById(uploadGroupId);
 
     if (sourceSelect && urlGroup && uploadGroup) {
-        sourceSelect.addEventListener('change', () => {
-            if (sourceSelect.value === 'url') {
-                urlGroup.style.display = 'block';
-                uploadGroup.style.display = 'none';
+        const updateVisibility = () => {
+            const isUrl = sourceSelect.value === 'url';
+            urlGroup.style.display = isUrl ? 'block' : 'none';
+            uploadGroup.style.display = isUrl ? 'none' : 'block';
+             // Clear the input that is hidden to avoid confusion
+            if (isUrl) {
+                 document.getElementById(uploadGroupId.replace('-group', '-file'))?.value = '';
             } else {
-                urlGroup.style.display = 'none';
-                uploadGroup.style.display = 'block';
+                 document.getElementById(urlGroupId.replace('-group', '-url'))?.value = '';
             }
-        });
-        // Initial state
-        if (sourceSelect.value === 'url') {
-            urlGroup.style.display = 'block';
-            uploadGroup.style.display = 'none';
-        } else {
-            urlGroup.style.display = 'none';
-            uploadGroup.style.display = 'block';
-        }
+        };
+        sourceSelect.addEventListener('change', updateVisibility);
+        updateVisibility(); // Initial state
     }
 }
 handleAudioSourceChange('extend-audio-source', 'extend-audio-url-group', 'extend-audio-upload-group');
@@ -391,57 +434,48 @@ generateForm.addEventListener('submit', async (e) => {
         output_bit_rate: parseInt(document.getElementById('generate-output-bit-rate').value) || null
     };
 
-    // Remove null/empty values unless required or default
     Object.keys(payload).forEach(key => {
         if (payload[key] === null || payload[key] === '') {
-            if (!['lyrics', 'prompt', 'seed', 'webhook_url', 'output_bit_rate'].includes(key)) {
-                // delete payload[key]; // Be careful with auto-deleting fields
-            } else if (payload[key] === null) {
-                delete payload[key]; // Only delete if explicitly null and optional
+             if (key === 'output_bit_rate' && isNaN(payload[key])) delete payload[key]; // Handle empty string for number
+             else if (payload[key] === null && ['lyrics', 'prompt', 'seed', 'webhook_url', 'output_bit_rate'].includes(key)) {
+                 delete payload[key];
             }
         }
     });
-    // Ensure at least one of tags, lyrics, or prompt is present
     if (!payload.tags?.length && !payload.lyrics && !payload.prompt) {
         alert("Please provide at least one of: Tags, Lyrics, or Prompt.");
-        return; // Stop submission
+        return;
     }
 
-    submitTask('generate', payload, generateResponseOutput);
+    submitTask('generate', payload, generateResponseArea); // Pass response area div
 });
 
 // Extend Form Submission
 extendForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-
     const audioSource = document.getElementById('extend-audio-source').value;
     const audioUrlInput = document.getElementById('extend-audio-url');
     const audioFileInput = document.getElementById('extend-audio-file');
     let audioData = {};
+    const outputElement = extendResponseArea.querySelector('code'); // Target code element for loading msg
 
-    // Handle audio source (URL or Base64)
     try {
         if (audioSource === 'url') {
-            if (!audioUrlInput.value) {
-                alert("Please provide an Audio URL."); return;
-            }
+            if (!audioUrlInput.value) { alert("Please provide an Audio URL."); return; }
             audioData.audio_url = audioUrlInput.value;
         } else {
-            if (!audioFileInput.files || audioFileInput.files.length === 0) {
-                alert("Please select an audio file to upload."); return;
-            }
-            // Show loading indicator while reading file
-            extendResponseOutput.textContent = 'Reading audio file...';
+            if (!audioFileInput.files || audioFileInput.files.length === 0) { alert("Please select an audio file."); return; }
+            if(outputElement) outputElement.textContent = 'Reading audio file...';
             audioData.audio_base64 = await readFileAsBase64(audioFileInput.files[0]);
-            extendResponseOutput.textContent = 'Audio file read successfully. Sending request...'; // Update status
+            if(outputElement) outputElement.textContent = 'Audio file read. Sending request...';
         }
     } catch (error) {
-        displayError(extendResponseOutput, { message: `Error reading file: ${error.message}` });
+        displayError(extendResponseArea, { message: `Error reading file: ${error.message}` });
         return;
     }
 
     const payload = {
-        ...audioData, // Add audio_url or audio_base64
+        ...audioData,
         tags: parseTags(document.getElementById('extend-tags').value),
         lyrics: document.getElementById('extend-lyrics').value || null,
         prompt: document.getElementById('extend-prompt').value || null,
@@ -453,48 +487,46 @@ extendForm.addEventListener('submit', async (e) => {
         output_format: document.getElementById('extend-output-format').value || DEFAULT_OUTPUT_FORMAT,
         output_bit_rate: parseInt(document.getElementById('extend-output-bit-rate').value) || null,
         side: document.getElementById('extend-side').value,
-        extend_duration: parseFloat(document.getElementById('extend-duration').value) || null, // API requires float
-        crop_duration: parseFloat(document.getElementById('extend-crop-duration').value) // Defaults to 0.0 if not provided or invalid
+        extend_duration: parseFloat(document.getElementById('extend-duration').value) || null,
+        crop_duration: parseFloat(document.getElementById('extend-crop-duration').value) || 0.0 // Default 0.0
     };
-
-    // Validation for extend_duration
-    if (payload.extend_duration === null) { alert("Please specify the Extend Duration."); return; }
+    if (payload.extend_duration === null) { alert("Please specify Extend Duration."); return; }
     if (payload.extend_duration < 0 || payload.extend_duration > 85.0) { alert("Extend Duration must be between 0 and 85.0 seconds."); return; }
 
-    // Remove null/empty optional values
     Object.keys(payload).forEach(key => {
-        if ((payload[key] === null || payload[key] === '') && !['audio_url', 'audio_base64', 'side', 'extend_duration'].includes(key)) { // Keep required ones
-            if (payload[key] === null) delete payload[key];
+        if (payload[key] === null || payload[key] === '') {
+             if (key === 'output_bit_rate' && isNaN(payload[key])) delete payload[key];
+             else if (payload[key] === null && ['lyrics', 'prompt', 'seed', 'webhook_url', 'output_bit_rate'].includes(key)) {
+                 delete payload[key];
+             }
         }
     });
-    if (!payload.instrumental && !payload.tags?.length && !payload.lyrics && !payload.prompt) { alert("Please provide at least one of: Tags, Lyrics, or Prompt for non-instrumental extension."); return; }
+    if (!payload.instrumental && !payload.tags?.length && !payload.lyrics && !payload.prompt) { alert("Please provide Tags, Lyrics, or Prompt for non-instrumental extension."); return; }
 
-    submitTask('extend', payload, extendResponseOutput);
+    submitTask('extend', payload, extendResponseArea); // Pass response area div
 });
 
 // Inpaint Form Submission
 inpaintForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-
     const audioSource = document.getElementById('inpaint-audio-source').value;
     const audioUrlInput = document.getElementById('inpaint-audio-url');
     const audioFileInput = document.getElementById('inpaint-audio-file');
     let audioData = {};
+    const outputElement = inpaintResponseArea.querySelector('code'); // Target code element
 
-    // Handle audio source (URL or Base64)
     try {
         if (audioSource === 'url') {
             if (!audioUrlInput.value) { alert("Please provide an Audio URL."); return; }
             audioData.audio_url = audioUrlInput.value;
         } else {
-            if (!audioFileInput.files || audioFileInput.files.length === 0) { alert("Please select an audio file to upload."); return; }
-            // Show loading indicator while reading file
-            inpaintResponseOutput.textContent = 'Reading audio file...';
+            if (!audioFileInput.files || audioFileInput.files.length === 0) { alert("Please select an audio file."); return; }
+             if(outputElement) outputElement.textContent = 'Reading audio file...';
             audioData.audio_base64 = await readFileAsBase64(audioFileInput.files[0]);
-            inpaintResponseOutput.textContent = 'Audio file read successfully. Sending request...'; // Update status
+             if(outputElement) outputElement.textContent = 'Audio file read. Sending request...';
         }
     } catch (error) {
-        displayError(inpaintResponseOutput, { message: `Error reading file: ${error.message}` });
+        displayError(inpaintResponseArea, { message: `Error reading file: ${error.message}` });
         return;
     }
 
@@ -502,7 +534,7 @@ inpaintForm.addEventListener('submit', async (e) => {
     const end = parseFloat(document.getElementById('inpaint-sections-end').value);
     const lyrics = document.getElementById('inpaint-lyrics').value;
 
-    if (isNaN(start) || isNaN(end) || start < 0 || end <= start) { alert("Please enter valid start and end times for the section (end must be greater than start)."); return; }
+    if (isNaN(start) || isNaN(end) || start < 0 || end <= start) { alert("Please enter valid start/end times (end > start >= 0)."); return; }
     if (!lyrics) { alert("Lyrics are required for inpainting."); return; }
 
     const payload = {
@@ -517,60 +549,65 @@ inpaintForm.addEventListener('submit', async (e) => {
         num_songs: parseInt(document.getElementById('inpaint-num-songs').value) || DEFAULT_NUM_SONGS,
         output_format: document.getElementById('inpaint-output-format').value || DEFAULT_OUTPUT_FORMAT,
         output_bit_rate: parseInt(document.getElementById('inpaint-output-bit-rate').value) || null,
-        sections: [[start, end]], // API expects array of arrays
+        sections: [[start, end]],
         selection_crop: document.getElementById('inpaint-selection-crop').checked
     };
 
-    // Remove null/empty optional values
     Object.keys(payload).forEach(key => {
-        if ((payload[key] === null || payload[key] === '') && !['lyrics', 'sections', 'audio_url', 'audio_base64'].includes(key)) { // Keep required
-            if (payload[key] === null) delete payload[key];
+       if (payload[key] === null || payload[key] === '') {
+            if (key === 'output_bit_rate' && isNaN(payload[key])) delete payload[key];
+            else if (payload[key] === null && ['prompt', 'seed', 'webhook_url', 'output_bit_rate', 'tags'].includes(key)) { // 'tags' can be empty array, but not null
+                delete payload[key];
+            }
         }
     });
 
-    submitTask('inpaint', payload, inpaintResponseOutput);
+    submitTask('inpaint', payload, inpaintResponseArea); // Pass response area div
 });
 
-// --- Status Checking Form ---
-// No longer polls, just tells the backend to start sending updates for a task ID
+// --- Status Checking Form Submission ---
 statusForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    const taskId = statusTaskIdInput.value;
+    const taskId = statusTaskIdInput.value.trim();
+     const apiKey = getApiKey();
+    if (!apiKey) {
+        alert("Please enter your API Key to check status.");
+        return;
+    }
+    if (!taskId) {
+        alert("Please enter a Task ID to check status.");
+        return;
+    }
+    // requestStatusUpdates handles clearing the main status display
     requestStatusUpdates(taskId);
 });
 
-// --- Status Display Update Function ---
-// (This function now gets called by the 'status_update' WebSocket event handler)
-function updateStatusDisplay(data) {
-    // Don't clear here, append or manage history intelligently if needed
-    // statusUpdatesDiv.innerHTML = ''; // Let's append new statuses instead
+// --- Status Display Update Function (for the main Status Tab) ---
+function updateMainStatusDisplay(data) {
+    // This specifically updates the dedicated Status Tab's history/links
+    statusUpdatesDiv.innerHTML = ''; // Clear previous history
     songLinksDiv.innerHTML = ''; // Clear old links
 
-    const statusHistory = data.status_history || [{ status: data.status, timestamp: new Date().toISOString() }]; // Use history if available
+    const statusHistory = data.status_history || [{ status: data.status, timestamp: new Date().toISOString() }];
 
-    // Clear existing content before redrawing history (optional, could append)
-    statusUpdatesDiv.innerHTML = '';
-
-    statusHistory.slice().reverse().forEach(update => { // Show latest first
+    statusHistory.slice().reverse().forEach(update => {
         const p = document.createElement('p');
-        p.classList.add(`status-${update.status.replace(/ /g, '_')}`); // Replace spaces for CSS class names
+        p.classList.add(`status-${update.status.replace(/ /g, '_')}`);
         const timestamp = new Date(update.timestamp).toLocaleString();
         p.textContent = `${timestamp}: ${update.status}`;
-        statusUpdatesDiv.appendChild(p); // Append new status updates
+        statusUpdatesDiv.appendChild(p);
     });
 
-    // Display song links if successful
-    if (data.status === 'SUCCESS' && data.song_paths && data.song_paths.length > 0) {
+    if (data.status === 'SUCCESS' && data.song_paths?.length > 0) {
         data.song_paths.forEach((url, index) => {
             const a = document.createElement('a');
             a.href = url;
             a.textContent = `Download Song ${index + 1}`;
-            a.target = '_blank'; // Open in new tab
+            a.target = '_blank';
             a.rel = 'noopener noreferrer';
             songLinksDiv.appendChild(a);
         });
     } else if (data.status === 'FAILURE') {
-        // Optionally display failure message more prominently
         const p = document.createElement('p');
         p.classList.add('status-FAILURE');
         p.textContent = `Task Failed. Reason: ${data.error_message || 'Unknown error'}`;
@@ -582,10 +619,88 @@ function updateStatusDisplay(data) {
     }
 }
 
+// --- Status Display Update Function (for specific task tabs) ---
+function displayTaskStatusUpdate(responseAreaDiv, statusData) {
+    const outputElement = responseAreaDiv.querySelector('code');
+    const historyList = responseAreaDiv.querySelector('.status-updates-list');
+    const linksList = responseAreaDiv.querySelector('.task-song-links');
+
+    if (!historyList || !linksList) {
+        console.warn("Missing status history or links elements in response area:", responseAreaDiv.id);
+        return;
+    }
+
+    // Update the main JSON display in the tab
+    if (outputElement) {
+        outputElement.textContent = JSON.stringify(statusData, null, 2);
+    }
+
+    // Create/Update history container if needed
+    if (!historyList) {
+        historyList = document.createElement('div');
+        historyList.className = 'task-status-history'; // Or similar class
+        const heading = document.createElement('h4');
+        heading.textContent = 'Task Status History:';
+        historyList.appendChild(heading);
+        const listElement = document.createElement('div'); // Use a div to hold the paragraphs
+        listElement.className = 'status-updates-list';
+        historyList.appendChild(listElement);
+        responseAreaDiv.appendChild(historyList); // Append the whole history section
+    }
+
+    // Create/Update links container if needed
+    if (!linksList) {
+        linksList = document.createElement('div');
+        linksList.className = 'task-song-links';
+        responseAreaDiv.appendChild(linksList);
+    }
+
+    // Target the actual list inside the history container
+    const actualHistoryListElement = historyList.querySelector('.status-updates-list') || historyList; // Fallback if structure is simpler
+
+
+    // Update the status history list for this specific task
+    actualHistoryListElement.innerHTML = ''; // Clear previous history within the tab
+    const statusHistory = statusData.status_history || [{ status: statusData.status, timestamp: new Date().toISOString() }];
+
+    statusHistory.slice().reverse().forEach(update => {
+        const p = document.createElement('p');
+        // Reuse status classes from style.css
+        p.classList.add(`status-${update.status.replace(/ /g, '_')}`);
+        const timestamp = new Date(update.timestamp).toLocaleString();
+        p.textContent = `${timestamp}: ${update.status}`;
+        actualHistoryListElement.appendChild(p);
+    });
+
+    // Update song links if successful
+    linksList.innerHTML = ''; // Clear previous links
+    if (statusData.status === 'SUCCESS' && statusData.song_paths?.length > 0) {
+        statusData.song_paths.forEach((url, index) => {
+            const a = document.createElement('a');
+            a.href = url;
+            a.textContent = `Download Song ${index + 1}`;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            linksList.appendChild(a);
+        });
+    } else if (statusData.status === 'FAILURE') {
+        const p = document.createElement('p');
+        p.classList.add('status-FAILURE'); // Use style.css class
+        p.style.fontWeight = 'bold'; // Explicit style reinforcement
+        p.style.color = '#721c24';
+        p.textContent = `Task Failed. Reason: ${statusData.error_message || 'Unknown error'}`;
+         // Prepend failure message in history list for visibility
+        if (actualHistoryListElement.firstChild) {
+            actualHistoryListElement.insertBefore(p, actualHistoryListElement.firstChild);
+        } else {
+            actualHistoryListElement.appendChild(p);
+        }
+    }
+}
+
 // --- Download Backend ---
 downloadBackendButton.addEventListener('click', async () => {
     const zip = new JSZip();
-
     // Add Python backend file (app.py) - UPDATED FOR SOCKETIO
     const appPyContent = `
 from flask import Flask, request as flask_request, jsonify
@@ -610,7 +725,7 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 
 # --- Configuration ---
 SONAUTO_API_BASE = "https://api.sonauto.ai/v1"
-# Read poll interval from environment or use default from config.js
+# Read poll interval from environment or use default (fallback to 5 seconds)
 STATUS_POLL_INTERVAL_SECONDS = int(os.environ.get('STATUS_POLL_INTERVAL', 5000)) / 1000.0
 
 # Store active status polling threads: {client_sid: {task_id: thread_object}}
@@ -623,7 +738,13 @@ def call_sonauto_api(endpoint, method='POST', api_key=None, payload=None, task_i
     if not api_key:
         return {"error": "API key missing"}, 401
 
-    headers = {"Authorization": api_key}
+    # Ensure 'Bearer ' prefix, handle potential double prefixing
+    if not api_key.startswith('Bearer '):
+        api_key_header = f'Bearer {api_key}'
+    else:
+        api_key_header = api_key # Already has prefix
+
+    headers = {"Authorization": api_key_header}
     url = f"{SONAUTO_API_BASE}{endpoint}"
     if task_id:
         url = f"{SONAUTO_API_BASE}/generations/{task_id}" # Status check URL
@@ -632,7 +753,6 @@ def call_sonauto_api(endpoint, method='POST', api_key=None, payload=None, task_i
         logging.info(f"Calling Sonauto API: {method} {url}")
         if method == 'POST':
             headers["Content-Type"] = "application/json"
-            # logging.debug(f"Payload keys: {list(payload.keys())}") # Log keys, not full payload
             response = requests.post(url, json=payload, headers=headers)
         elif method == 'GET':
             response = requests.get(url, headers=headers)
@@ -649,20 +769,34 @@ def call_sonauto_api(endpoint, method='POST', api_key=None, payload=None, task_i
         if e.response is not None:
             status_code = e.response.status_code
             try:
-                error_detail = e.response.json().get('detail', error_detail)
-            except ValueError:
+                # Try to parse JSON detail first
+                error_data = e.response.json()
+                error_detail = error_data.get('detail', error_detail)
+                # Handle FastAPI validation errors specifically (if detail is a list)
+                if isinstance(error_detail, list):
+                    try:
+                        error_detail = "; ".join([f"{d.get('loc', ['unknown'])[-1]}: {d.get('msg', 'Validation error')}" for d in error_detail])
+                    except Exception:
+                        error_detail = str(error_detail) # Fallback for list format
+                elif not isinstance(error_detail, str):
+                    error_detail = str(error_detail) # Fallback for non-string detail
+
+            except ValueError: # If response is not JSON
                 error_detail = e.response.text
-            # Try to parse FastAPI validation errors specifically
-            if isinstance(error_detail, list):
-                try:
-                    error_detail = "; ".join([f"{d.get('loc', ['unknown'])[1]}: {d.get('msg', 'Validation error')}" for d in error_detail])
-                except Exception:
-                    error_detail = str(error_detail) # Fallback
-        return {"error": "Sonauto API error", "detail": error_detail}, status_code
+                if not error_detail: # Handle empty response body
+                     error_detail = f"Received status code {status_code}"
+
+        # Construct error response for frontend
+        error_response = {"error": "Sonauto API error", "detail": error_detail}
+        # Include original request info if possible (helpful for debugging)
+        # Be careful not to leak sensitive info if logging/returning payload
+        # error_response['request_details'] = {'method': method, 'url': url}
+        return error_response, status_code
 
     except Exception as e:
         logging.exception(f"Unexpected error during Sonauto API call ({url}).")
-        return {"error": "Internal server error"}, 500
+        return {"error": "Internal server error", "detail": str(e)}, 500
+
 
 # --- Status Polling Background Task ---
 def poll_status_task(sid, api_key, task_id):
@@ -675,25 +809,31 @@ def poll_status_task(sid, api_key, task_id):
     while True:
         # Check if this task should still be polled for this client
         with poll_lock:
-            if sid not in active_status_polls or task_id not in active_status_polls[sid]:
+            should_stop_polling = False
+            if sid not in active_status_polls or task_id not in active_status_polls.get(sid, {}):
                 logging.info(f"[SID: {sid}] Stopping polling for task {task_id} (client disconnected or requested stop).")
-                break # Exit the loop if polling was cancelled
+                should_stop_polling = True
 
             # Check if the thread object itself is marked for stop (another way to signal stop)
             current_thread = threading.current_thread()
             if getattr(current_thread, "should_stop", False):
                 logging.info(f"[SID: {sid}] Stopping polling for task {task_id} (thread marked to stop).")
-                break
+                should_stop_polling = True
+
+            if should_stop_polling:
+                break # Exit the loop
 
         status_data, status_code = call_sonauto_api(None, method='GET', api_key=api_key, task_id=task_id)
 
         if status_code >= 400:
-            logging.error(f"[SID: {sid}] Error fetching status for task {task_id}: {status_code} - {status_data.get('detail', status_data.get('error', 'Unknown error'))}")
+            error_msg = status_data.get('detail', status_data.get('error', 'Unknown error'))
+            logging.error(f"[SID: {sid}] Error fetching status for task {task_id}: {status_code} - {error_msg}")
             consecutive_errors += 1
             # Emit error to client
             socketio.emit('api_error', {
                 'message': f"Failed to fetch status for task {task_id}",
-                'detail': status_data,
+                'detail': status_data, # Send back the error structure from call_sonauto_api
+                'statusCode': status_code,
                 'requestType': 'status',
                 'context': 'status_polling',
                 'taskId': task_id
@@ -701,7 +841,7 @@ def poll_status_task(sid, api_key, task_id):
             if consecutive_errors >= max_errors:
                 logging.warning(f"[SID: {sid}] Stopping polling for task {task_id} due to {max_errors} consecutive errors.")
                 break # Stop polling after too many errors
-            time.sleep(STATUS_POLL_INTERVAL_SECONDS * 2) # Wait longer after error
+            time.sleep(STATUS_POLL_INTERVAL_SECONDS * (consecutive_errors + 1)) # Exponential backoff slightly
             continue # Try again after delay
 
         # Reset error count on success
@@ -710,8 +850,7 @@ def poll_status_task(sid, api_key, task_id):
         current_status = status_data.get('status')
         logging.info(f"[SID: {sid}] Status for task {task_id}: {current_status}")
 
-        # Emit update only if status changed or first time
-        # if current_status != last_status: # Only send changes? No, send full update each time for simplicity.
+        # Emit full update each time
         socketio.emit('status_update', {
             'taskId': task_id,
             'statusData': status_data
@@ -730,32 +869,28 @@ def poll_status_task(sid, api_key, task_id):
     stop_polling_for_task(sid, task_id)
     logging.info(f"[SID: {sid}] Polling thread finished for task: {task_id}")
 
-
 def stop_polling_for_task(sid, task_id):
     """Safely remove a task from the polling dictionary."""
     with poll_lock:
-        if sid in active_status_polls and task_id in active_status_polls[sid]:
+        if sid in active_status_polls and task_id in active_status_polls.get(sid, {}):
             thread_to_stop = active_status_polls[sid].pop(task_id, None)
-            if not active_status_polls[sid]: # Remove SID entry if no more tasks
-                del active_status_polls[sid]
+            if not active_status_polls.get(sid): # Remove SID entry if no more tasks for this client
+                active_status_polls.pop(sid, None) # Use pop with default to avoid KeyError if already removed
             logging.info(f"[SID: {sid}] Removed task {task_id} from active polls.")
-            # Optionally signal the thread to stop if needed (though it should exit naturally)
+            # Signal the thread to stop (optional, as it checks naturally)
             if thread_to_stop:
                 setattr(thread_to_stop, "should_stop", True)
-
 
 def stop_all_polling_for_client(sid):
     """Stop all polling threads for a disconnecting client."""
     with poll_lock:
         if sid in active_status_polls:
-            task_ids = list(active_status_polls[sid].keys())
+            client_tasks = active_status_polls.pop(sid, {}) # Remove client entry and get their tasks
+            task_ids = list(client_tasks.keys())
             logging.info(f"[SID: {sid}] Stopping all ({len(task_ids)}) polling threads for disconnecting client.")
-            for task_id in task_ids:
-                thread_to_stop = active_status_polls[sid].pop(task_id, None)
+            for task_id, thread_to_stop in client_tasks.items():
                 if thread_to_stop:
                     setattr(thread_to_stop, "should_stop", True) # Signal thread to stop
-            del active_status_polls[sid] # Remove client entry
-
 
 # --- SocketIO Event Handlers ---
 
@@ -763,7 +898,7 @@ def stop_all_polling_for_client(sid):
 def handle_connect():
     sid = flask_request.sid
     logging.info(f"Client connected: {sid}")
-    emit('message', {'data': 'Connected to backend proxy!', 'sid': sid}) # Send confirmation
+    # emit('message', {'data': 'Connected to backend proxy!', 'sid': sid}) # Optional: confirmation message
 
 @socketio.on('disconnect')
 def handle_disconnect():
@@ -776,23 +911,18 @@ def handle_disconnect():
 def handle_submit_task(data):
     """Handles generate, extend, and inpaint requests."""
     sid = flask_request.sid
-    logging.info(f"[SID: {sid}] Received 'submit_task' event. Type: {data.get('type')}")
-
     api_key = data.get('apiKey')
     payload = data.get('payload')
     task_type = data.get('type') # 'generate', 'extend', 'inpaint'
 
+    logging.info(f"[SID: {sid}] Received 'submit_task'. Type: {task_type}")
+
     if not api_key or not payload or not task_type:
-        logging.warning(f"[SID: {sid}] Invalid 'submit_task' data received.")
+        logging.warning(f"[SID: {sid}] Invalid 'submit_task' data.")
         emit('api_error', {'message': 'Invalid request data.', 'requestType': task_type}, to=sid)
         return
 
-    # Determine Sonauto endpoint
-    endpoint_map = {
-        'generate': '/generations',
-        'extend': '/generations/extend',
-        'inpaint': '/generations/inpaint'
-    }
+    endpoint_map = {'generate': '/generations', 'extend': '/generations/extend', 'inpaint': '/generations/inpaint'}
     endpoint = endpoint_map.get(task_type)
 
     if not endpoint:
@@ -800,91 +930,95 @@ def handle_submit_task(data):
         emit('api_error', {'message': f"Unknown task type: {task_type}", 'requestType': task_type}, to=sid)
         return
 
-    # Add Bearer prefix if missing
-    if not api_key.startswith('Bearer '):
-        api_key = f'Bearer {api_key}'
-
+    # call_sonauto_api handles the 'Bearer ' prefix internally now
     response_data, status_code = call_sonauto_api(endpoint, method='POST', api_key=api_key, payload=payload)
 
-    # Send response back to the specific client
-    if status_code < 400:
-        logging.info(f"[SID: {sid}] Task submission successful for type {task_type}. Task ID: {response_data.get('task_id')}")
-        emit('task_response', {
-            'requestType': task_type,
-            'response': response_data
-        }, to=sid)
-        # Automatically start status polling if task_id received
-        if response_data.get('task_id'):
-            handle_get_status({'apiKey': api_key, 'taskId': response_data['task_id']}, sid_override=sid) # Start polling
-    else:
-        logging.error(f"[SID: {sid}] Task submission failed for type {task_type}. Status: {status_code}, Response: {response_data}")
+    // Send response/error back to the specific client
+    if (status_code < 400) {
+        task_id = response_data.get('task_id')
+        logging.info(f"[SID: {sid}] Task '{task_type}' submitted successfully. Task ID: {task_id}")
+        emit('task_response', {'requestType': task_type, 'response': response_data}, to=sid)
+        // Automatically start status polling if task_id received
+        if (task_id) {
+            # Pass sid explicitly because we are not in a request context for the target function
+            handle_get_status({'apiKey': api_key, 'taskId': task_id}, sid_override=sid)
+        }
+    } else {
+        logging.error(f"[SID: {sid}] Task '{task_type}' submission failed. Status: {status_code}, Response: {response_data}")
         emit('api_error', {
             'message': f"API call failed for {task_type}",
-            'detail': response_data,
+            'detail': response_data.get('detail', 'No details provided.'), # Use detail from error response
+            'error': response_data.get('error'),
             'statusCode': status_code,
             'requestType': task_type
         }, to=sid)
-
+    }
 
 @socketio.on('get_status')
 def handle_get_status(data, sid_override=None):
-    """Handles status check requests and starts polling."""
-    sid = sid_override or flask_request.sid # Use override if called internally
+    """Handles status check requests and starts/manages polling."""
+    sid = sid_override or flask_request.sid # Use override if called internally (e.g., after submit_task)
     task_id = data.get('taskId')
     api_key = data.get('apiKey')
 
     logging.info(f"[SID: {sid}] Received 'get_status' request for task: {task_id}")
 
     if not api_key or not task_id:
-        logging.warning(f"[SID: {sid}] Invalid 'get_status' data received.")
-        emit('api_error', {'message': 'Invalid status request data (missing key or task ID).', 'requestType': 'status'}, to=sid)
+        logging.warning(f"[SID: {sid}] Invalid 'get_status' data.")
+        emit('api_error', {'message': 'Invalid status request data (missing key or task ID).', 'requestType': 'status', 'taskId': task_id}, to=sid)
         return
 
-    # Add Bearer prefix if missing
-    if not api_key.startswith('Bearer '):
-        api_key = f'Bearer {api_key}'
-
-    # Stop any previous polling for the same task *for this client*
-    stop_polling_for_task(sid, task_id)
-
-    # Check if polling is already active for this task/client (shouldn't be due to stop above, but belt-and-suspenders)
+    # Check if polling is already active for this task/client
     with poll_lock:
         if sid in active_status_polls and task_id in active_status_polls.get(sid, {}):
-            logging.info(f"[SID: {sid}] Polling already active for task {task_id}. No action needed.")
-            return # Already polling
+            # Optionally, fetch and send the *very latest* status immediately upon explicit request,
+            # even if polling is active, as the client might have missed updates.
+            logging.info(f"[SID: {sid}] Polling already active for task {task_id}. Fetching latest status on demand.")
+            # Perform a one-off fetch without starting a new thread
+            status_data, status_code = call_sonauto_api(None, method='GET', api_key=api_key, task_id=task_id)
+            if (status_code < 400) {
+                 socketio.emit('status_update', {'taskId': task_id, 'statusData': status_data}, to=sid)
+            } else:
+                 socketio.emit('api_error', {
+                    'message': f"Failed to fetch current status for task {task_id}",
+                    'detail': status_data, 'statusCode': status_code, 'requestType': 'status', 'context': 'status_ondemand', 'taskId': task_id
+                 }, to=sid)
+            return # Don't start a new thread
 
-    # Start a new polling thread
+    # If not already polling, start a new polling thread
     logging.info(f"[SID: {sid}] Initiating new polling thread for task: {task_id}")
+    # Pass the original api_key from the request, call_sonauto_api will handle prefix
     poll_thread = threading.Thread(target=poll_status_task, args=(sid, api_key, task_id), daemon=True)
 
-    # Store the thread object
+    # Store the thread object before starting
     with poll_lock:
         if sid not in active_status_polls:
             active_status_polls[sid] = {}
         active_status_polls[sid][task_id] = poll_thread
 
     poll_thread.start()
-    logging.info(f"[SID: {sid}] Polling thread started for task: {task_id}")
-    # Initial status is fetched by the thread itself
-
+    # The thread will fetch and emit the first status update.
 
 # --- Simple HTTP Route for Health Check / Info ---
 @app.route('/')
 def index():
+    with poll_lock: # Access shared dict safely
+        active_polls_count = sum(len(tasks) for tasks in active_status_polls.values())
+        client_count = len(active_status_polls)
     return jsonify({
         "message": "Sonauto Backend Proxy Running (WebSocket Ready)",
         "status_polling_interval_seconds": STATUS_POLL_INTERVAL_SECONDS,
-        "active_clients": len(active_status_polls),
-        "active_polls_total": sum(len(tasks) for tasks in active_status_polls.values())
+        "websocket_buffer_size_limit": f"{socketio.max_http_buffer_size / (1024*1024):.1f} MB",
+        "connected_clients_tracking_tasks": client_count,
+        "active_task_status_polls_total": active_polls_count
     })
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
     logging.info(f"Starting Flask-SocketIO server on host 0.0.0.0, port {port}")
-    # Use socketio.run to handle both HTTP and WebSocket traffic
-    socketio.run(app, host='0.0.0.0', port=port, debug=False, use_reloader=False) # debug=True can cause issues with threads/sockets
-
-`;
+    # use_reloader=False is important for stability with threads/sockets
+    socketio.run(app, host='0.0.0.0', port=port, debug=False, use_reloader=False, allow_unsafe_werkzeug=True)
+    `;
     zip.file("app.py", appPyContent);
 
     // Add requirements.txt - UPDATED
@@ -892,10 +1026,12 @@ if __name__ == '__main__':
 Flask>=2.0
 requests>=2.25
 Flask-Cors>=3.0
-Flask-SocketIO>=5.0 # Added WebSocket library
-python-engineio>=4.0 # Required by Flask-SocketIO
-python-socketio>=5.0 # Required by Flask-SocketIO
+Flask-SocketIO>=5.3 # Use a recent version
+python-engineio>=4.8 # Required by Flask-SocketIO
+python-socketio>=5.10 # Required by Flask-SocketIO
 Werkzeug>=2.0 # Often needed with specific Flask/SocketIO versions
+# Add 'simple-websocket' if needed for specific production deployments (e.g., gunicorn with gevent)
+# simple-websocket>=0.10.0
 `;
     zip.file("requirements.txt", requirementsContent);
 
@@ -910,10 +1046,11 @@ This Python Flask server acts as a proxy between the frontend UI and the officia
 *   Proxies Generate, Extend, and Inpaint requests to Sonauto.
 *   Uses WebSockets (Socket.IO) for communication with the frontend.
 *   Handles API key authentication passed from the frontend via WebSocket messages.
-*   Receives Task IDs from Sonauto and automatically starts polling the Sonauto status endpoint in the background.
+*   Receives Task IDs from Sonauto and automatically starts polling the Sonauto status endpoint in the background *per client*.
 *   Pushes status updates back to the specific frontend client via WebSockets in real-time.
-*   Handles Base64 audio uploads for Extend/Inpaint via WebSocket messages.
-*   Includes a simple HTTP endpoint \`/\` for health checks.
+*   Stops polling for a client if they disconnect or request status for a different task.
+*   Handles Base64 audio uploads for Extend/Inpaint via WebSocket messages (increased buffer size).
+*   Includes a simple HTTP endpoint \`/\` for health checks/info.
 *   Provides a downloadable .zip package for easy setup.
 
 ## Setup
@@ -937,17 +1074,18 @@ python app.py
 
 By default, the server will run on \`http://0.0.0.0:5000\`. It listens on \`0.0.0.0\` so it can be accessed from other devices on your local network. The server handles both standard HTTP requests (like the root path \`/\`) and WebSocket connections.
 
+*Important:* The \`use_reloader=False\` flag is set when running directly. If you use a different runner like Gunicorn, ensure you configure it appropriately for WebSocket support (e.g., using \`geventwebsocket.gunicorn.workers.GeventWebSocketWorker\` if using gevent).
+
 ## Frontend Configuration
 
-1.  Make sure the frontend code (HTML/CSS/JS) is served (e.g., using a simple HTTP server, or just opening \`index.html\` might work depending on browser security settings).
+1.  Make sure the frontend code (HTML/CSS/JS) is served (e.g., using a simple HTTP server, or just opening \`index.html\` might work depending on browser security settings for WebSocket connections to localhost).
 2.  In the \`config.js\` file of the frontend, ensure the \`WEBSOCKET_URL\` points to your running backend server (including the correct protocol \`ws://\` or \`wss://\` if using SSL). The default is usually \`ws://127.0.0.1:5000\`.
     \`\`\`javascript
     /* @tweakable WebSocket URL for real-time communication */
     export const WEBSOCKET_URL = "ws://127.0.0.1:5000"; // Or your server's address
     \`\`\`
-3.  The \`API_BASE_URL\` in \`config.js\` is now less critical for API calls but might still be used for things like the initial download button or if you add other standard HTTP endpoints later.
-4.  Open the frontend \`index.html\` in your browser. Enter your Sonauto API key in the Authentication section.
-5.  Use the forms to make requests. The requests will be sent via WebSocket to your local Python server, which will then call the Sonauto API using your key and push status updates back.
+3.  Open the frontend \`index.html\` in your browser. Enter your Sonauto API key in the Authentication section.
+4.  Use the forms to make requests. The requests will be sent via WebSocket to your local Python server, which will then call the Sonauto API using your key and push status updates back to *your browser tab*. Status updates will appear both in the tab where the request originated and in the main "Check Status" tab if you enter the Task ID there.
 
 ## Security Note
 
@@ -955,7 +1093,7 @@ This proxy server expects the Sonauto API key to be sent with each WebSocket mes
 `;
     zip.file("README.md", readmeContent);
 
-    // Generate the zip file and trigger download
+
     try {
         downloadBackendButton.textContent = "Generating Zip...";
         downloadBackendButton.disabled = true;
@@ -988,19 +1126,21 @@ function renderGalleryPage(pageNumber) {
             const item = document.createElement('div');
             item.className = 'song-item';
 
-            // Basic escaping function (replace with a more robust one if needed)
-            const escapeHTML = (str) => str ? str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;') : '';
+            // Basic escaping function
+            const escapeHTML = (str) => str ? String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;') : '';
 
             const promptText = escapeHTML(song.prompt);
             const tagsText = Array.isArray(song.tags) ? escapeHTML(song.tags.join(', ')) : '';
             const lyricsSnippet = escapeHTML(song.lyrics ? song.lyrics.substring(0, 100) + (song.lyrics.length > 100 ? '...' : '') : '');
-
+            const creatorUsername = escapeHTML(song.username);
+            const createdAt = song.created_at ? new Date(song.created_at).toLocaleString() : 'Unknown time';
+            const taskId = escapeHTML(song.taskId);
 
             item.innerHTML = `
                 <div class="song-creator">
-                    <img src="https://images.websim.ai/avatar/${song.username}" alt="${song.username}'s avatar" loading="lazy">
-                    <span>${escapeHTML(song.username)}</span>
-                    <span class="song-timestamp">${new Date(song.created_at).toLocaleString()}</span>
+                    <img src="https://images.websim.ai/avatar/${creatorUsername}" alt="${creatorUsername}'s avatar" loading="lazy" onerror="this.style.display='none'">
+                    <span>${creatorUsername}</span>
+                    <span class="song-timestamp">${createdAt}</span>
                  </div>
                 <div class="song-details">
                     ${promptText ? `<p><strong>Prompt:</strong> ${promptText}</p>` : ''}
@@ -1009,8 +1149,22 @@ function renderGalleryPage(pageNumber) {
                     ${song.instrumental ? `<p><strong>Instrumental</strong></p>` : ''}
                  </div>
                 <audio controls src="${song.songUrl}" preload="metadata"></audio>
-                <p class="song-taskid">Task ID: ${escapeHTML(song.taskId)}</p>
+                <p class="song-taskid" title="${taskId}">Task ID: ${taskId.substring(0, 15)}...</p>
             `;
+            // Add click listener to copy full task ID
+            const taskIdElement = item.querySelector('.song-taskid');
+            if (taskIdElement) {
+                taskIdElement.style.cursor = 'pointer';
+                taskIdElement.addEventListener('click', () => {
+                    navigator.clipboard.writeText(taskId).then(() => {
+                         alert(`Task ID copied to clipboard: ${taskId}`);
+                    }).catch(err => {
+                        console.error('Failed to copy task ID: ', err);
+                        alert('Failed to copy task ID.');
+                    });
+                });
+            }
+
             galleryContent.appendChild(item);
         });
     }
@@ -1022,77 +1176,109 @@ function renderPaginationControls() {
     const totalPages = Math.ceil(allSongs.length / GALLERY_ITEMS_PER_PAGE);
 
     if (totalPages <= 1) {
-        return; // No pagination needed for 1 or 0 pages
+        return; // No pagination needed
     }
 
-    // Previous Button
-    const prevButton = document.createElement('button');
-    prevButton.textContent = 'Previous';
-    prevButton.disabled = currentGalleryPage === 1;
-    prevButton.addEventListener('click', () => {
-        if (currentGalleryPage > 1) {
-            renderGalleryPage(currentGalleryPage - 1);
-        }
-    });
-    galleryPagination.appendChild(prevButton);
+    const createButton = (text, page, isDisabled) => {
+        const button = document.createElement('button');
+        button.textContent = text;
+        button.disabled = isDisabled;
+        button.addEventListener('click', () => renderGalleryPage(page));
+        return button;
+    };
 
-    // Page Info
+    galleryPagination.appendChild(createButton('Previous', currentGalleryPage - 1, currentGalleryPage === 1));
+
     const pageInfo = document.createElement('span');
     pageInfo.textContent = ` Page ${currentGalleryPage} of ${totalPages} `;
     pageInfo.style.margin = '0 10px';
+    pageInfo.style.verticalAlign = 'middle';
     galleryPagination.appendChild(pageInfo);
 
-    // Next Button
-    const nextButton = document.createElement('button');
-    nextButton.textContent = 'Next';
-    nextButton.disabled = currentGalleryPage === totalPages;
-    nextButton.addEventListener('click', () => {
-        if (currentGalleryPage < totalPages) {
-            renderGalleryPage(currentGalleryPage + 1);
-        }
-    });
-    galleryPagination.appendChild(nextButton);
+    galleryPagination.appendChild(createButton('Next', currentGalleryPage + 1, currentGalleryPage === totalPages));
 }
 
 // --- Database Subscription ---
 function handleSongUpdates(songs) {
-    console.log("Received updated song list from database:", songs);
-    // Sort by creation date, newest first (getList already does this, but good practice)
+    console.log("Received updated song list from database:", songs.length);
+    // Ensure sorting is correct (newest first)
     allSongs = songs.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-    // Re-render the current page with the updated list
-    renderGalleryPage(currentGalleryPage);
+    // Re-render the current page ONLY if the gallery tab is active or becomes active
+    const galleryTab = document.getElementById('gallery-tab');
+     if (galleryTab && galleryTab.classList.contains('active')) {
+         renderGalleryPage(currentGalleryPage);
+     } else {
+         // If not active, just update the data. Pagination controls will be
+         // rendered correctly when the tab is switched to. We might need to reset
+         // currentGalleryPage if the total number of pages decreases below it.
+         const totalPages = Math.ceil(allSongs.length / GALLERY_ITEMS_PER_PAGE);
+         if (currentGalleryPage > totalPages && totalPages > 0) {
+             currentGalleryPage = totalPages;
+         } else if (totalPages === 0) {
+             currentGalleryPage = 1;
+         }
+         // No immediate re-render needed, but data is fresh.
+     }
 }
 
+// Subscribe to song updates
 room.collection(SONG_COLLECTION_TYPE).subscribe(handleSongUpdates);
 
 // --- Initial Setup ---
-// Activate the first tab by default
-if (tabButtons.length > 0) {
-    tabButtons[0].classList.add('active');
-}
-if (tabContents.length > 0) {
-    tabContents[0].classList.add('active');
+function initializeApp() {
+    // Activate the first tab by default
+    if (tabButtons.length > 0 && tabContents.length > 0) {
+        tabButtons.forEach((btn, index) => btn.classList.toggle('active', index === 0));
+        tabContents.forEach((content, index) => content.classList.toggle('active', index === 0));
+    } else {
+        console.warn("No tabs found to initialize.");
+    }
+
+    // Initialize WebSocket connection on load
+    setupWebSocket();
+
+    // Clean up old tasks from activeTasks occasionally
+    cleanupStaleTasks();
+    setInterval(cleanupStaleTasks, 30 * 60 * 1000); // Run every 30 mins
+
+    // Initial render of gallery (might be empty)
+     renderGalleryPage(1);
+
+    // Add listener to re-render gallery if tab becomes active
+    document.querySelector('.tabs').addEventListener('click', (e) => {
+        if (e.target.classList.contains('tab-button') && e.target.dataset.target === 'gallery-tab') {
+            // Gallery tab was clicked, ensure it's rendered with latest data
+            renderGalleryPage(currentGalleryPage);
+        }
+    });
 }
 
-// Initialize WebSocket connection on load
-setupWebSocket();
-
-// Clean up old tasks from activeTasks occasionally (e.g., on page load or periodically)
+// --- Stale Task Cleanup ---
 function cleanupStaleTasks() {
     const now = Date.now();
-    const staleThreshold = 2 * 60 * 60 * 1000; // 2 hours
-    for (const taskId in activeTasks) {
-        if (taskId.startsWith('task_') || taskId.startsWith('tmp_')) { // Check if it's likely a task ID or temp form ID key
-            if (activeTasks[taskId]?.timestamp && (now - activeTasks[taskId].timestamp > staleThreshold)) {
-                console.log(`Removing stale task ${taskId} from activeTasks.`);
-                delete activeTasks[taskId];
-            } else if (!activeTasks[taskId]?.timestamp && !taskId.includes('-response')) {
-                // Clean up tasks stored without timestamp if they seem old (heuristic)
-                console.log(`Removing potentially stale task ${taskId} (no timestamp) from activeTasks.`);
-                delete activeTasks[taskId];
-            }
+    let cleanedCount = 0;
+    /* @tweakable Time in ms after which a temporary task entry (before getting task ID) is considered stale */
+    const tempThreshold = 5 * 60 * 1000; // 5 minutes
+
+    for (const key in activeTasks) {
+        // Check temporary keys (start with 'temp_')
+        if (key.startsWith('temp_')) {
+             if (activeTasks[key]?.timestamp && (now - activeTasks[key].timestamp > tempThreshold)) {
+                  console.log(`Removing stale temporary task entry ${key} (older than ${tempThreshold / (60 * 1000)} mins).`);
+                  delete activeTasks[key];
+                  cleanedCount++;
+             }
+        // Check actual task keys (not starting with 'temp_')
+        } else if (activeTasks[key]?.timestamp && (now - activeTasks[key].timestamp > STALE_TASK_CLEANUP_THRESHOLD)) {
+            console.log(`Removing stale task ${key} from activeTasks (older than ${STALE_TASK_CLEANUP_THRESHOLD / (60 * 1000)} mins).`);
+            delete activeTasks[key];
+            cleanedCount++;
         }
     }
+     if (cleanedCount > 0) {
+         console.log(`Cleaned up ${cleanedCount} stale task entries.`);
+     }
 }
-cleanupStaleTasks(); // Run on load
-// Optionally: setInterval(cleanupStaleTasks, 30 * 60 * 1000); // Run every 30 mins
+
+// Run initial setup when the script loads
+initializeApp();
