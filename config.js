@@ -65,3 +65,9 @@ export const MAX_TASK_STORAGE = 50;
 
 /* @tweakable Default tags to use if no tags are provided */
 export const DEFAULT_TAGS = ["sonauto", "ai-generated"];
+
+/* @tweakable Priority order for generation parameters (tags, lyrics, prompt) */
+export const GENERATION_PARAM_PRIORITY = ["lyrics", "prompt", "tags"];
+
+/* @tweakable Maximum number of content parameters to include in API calls */
+export const MAX_CONTENT_PARAMS = 2;

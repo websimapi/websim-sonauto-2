@@ -689,11 +689,19 @@ handleAudioSourceChange('inpaint-audio-source', 'inpaint-audio-url-group', 'inpa
 // Generate Form Submission
 generateForm.addEventListener('submit', async (e) => {
     e.preventDefault();
+    
+    // Get form input values
+    const tags = parseTags(document.getElementById('generate-tags').value);
+    const lyrics = document.getElementById('generate-lyrics').value || null;
+    const prompt = document.getElementById('generate-prompt').value || null;
+    const instrumental = document.getElementById('generate-instrumental').checked;
+    
+    /* @tweakable The priority order for which parameters to keep when all three are provided */
+    const paramPriority = ["lyrics", "prompt", "tags"];
+    
+    // Create payload object
     const payload = {
-        tags: parseTags(document.getElementById('generate-tags').value),
-        lyrics: document.getElementById('generate-lyrics').value || null,
-        prompt: document.getElementById('generate-prompt').value || null,
-        instrumental: document.getElementById('generate-instrumental').checked,
+        instrumental: instrumental,
         prompt_strength: parseFloat(document.getElementById('generate-prompt-strength').value) || DEFAULT_PROMPT_STRENGTH,
         seed: parseInt(document.getElementById('generate-seed').value) || null,
         webhook_url: document.getElementById('generate-webhook-url').value || null,
@@ -701,8 +709,28 @@ generateForm.addEventListener('submit', async (e) => {
         output_format: document.getElementById('generate-output-format').value || DEFAULT_OUTPUT_FORMAT,
         output_bit_rate: parseInt(document.getElementById('generate-output-bit-rate').value) || null
     };
-
-    // Remove null/empty values unless required or default
+    
+    // Decide which parameters to include based on priority
+    // Sonauto API doesn't allow all three: tags, lyrics, and prompt
+    let paramsCount = 0;
+    for (const param of paramPriority) {
+        if (param === "tags" && tags && tags.length > 0) {
+            payload.tags = tags;
+            paramsCount++;
+        } else if (param === "lyrics" && lyrics) {
+            payload.lyrics = lyrics;
+            paramsCount++;
+        } else if (param === "prompt" && prompt) {
+            payload.prompt = prompt;
+            paramsCount++;
+        }
+        
+        /* @tweakable Maximum number of content parameters to include */
+        const maxParams = 2;
+        if (paramsCount >= maxParams) break;
+    }
+    
+    // Remove null/empty values
     Object.keys(payload).forEach(key => {
         if (payload[key] === null || payload[key] === '') {
             if (!['lyrics', 'prompt', 'seed', 'webhook_url', 'output_bit_rate'].includes(key)) {
@@ -712,12 +740,16 @@ generateForm.addEventListener('submit', async (e) => {
             }
         }
     });
+    
     // Ensure at least one of tags, lyrics, or prompt is present
     if (!payload.tags?.length && !payload.lyrics && !payload.prompt) {
         alert("Please provide at least one of: Tags, Lyrics, or Prompt.");
         return; // Stop submission
     }
 
+    // Display which parameters were used
+    generateResponseOutput.textContent = `Sending request with parameters: ${Object.keys(payload).filter(k => ['tags', 'lyrics', 'prompt'].includes(k)).join(', ')}...`;
+    
     submitTask('generate', payload, generateResponseOutput);
 });
 
@@ -751,12 +783,19 @@ extendForm.addEventListener('submit', async (e) => {
         return;
     }
 
+    // Get form input values
+    const tags = parseTags(document.getElementById('extend-tags').value);
+    const lyrics = document.getElementById('extend-lyrics').value || null;
+    const prompt = document.getElementById('extend-prompt').value || null;
+    const instrumental = document.getElementById('extend-instrumental').checked;
+    
+    /* @tweakable The priority order for which parameters to keep when all three are provided (extend) */
+    const paramPriority = ["lyrics", "prompt", "tags"];
+
+    // Create base payload
     const payload = {
         ...audioData, // Add audio_url or audio_base64
-        tags: parseTags(document.getElementById('extend-tags').value),
-        lyrics: document.getElementById('extend-lyrics').value || null,
-        prompt: document.getElementById('extend-prompt').value || null,
-        instrumental: document.getElementById('extend-instrumental').checked,
+        instrumental: instrumental,
         prompt_strength: parseFloat(document.getElementById('extend-prompt-strength').value) || DEFAULT_PROMPT_STRENGTH,
         seed: parseInt(document.getElementById('extend-seed').value) || null,
         webhook_url: document.getElementById('extend-webhook-url').value || null,
@@ -767,6 +806,25 @@ extendForm.addEventListener('submit', async (e) => {
         extend_duration: parseFloat(document.getElementById('extend-duration').value) || null, // API requires float
         crop_duration: parseFloat(document.getElementById('extend-crop-duration').value) // Defaults to 0.0 if not provided or invalid
     };
+
+    // Decide which parameters to include based on priority
+    let paramsCount = 0;
+    for (const param of paramPriority) {
+        if (param === "tags" && tags && tags.length > 0) {
+            payload.tags = tags;
+            paramsCount++;
+        } else if (param === "lyrics" && lyrics) {
+            payload.lyrics = lyrics;
+            paramsCount++;
+        } else if (param === "prompt" && prompt) {
+            payload.prompt = prompt;
+            paramsCount++;
+        }
+        
+        /* @tweakable Maximum number of content parameters to include (extend) */
+        const maxParams = 2;
+        if (paramsCount >= maxParams) break;
+    }
 
     // Validation for extend_duration
     if (payload.extend_duration === null) { alert("Please specify the Extend Duration."); return; }
@@ -816,12 +874,19 @@ inpaintForm.addEventListener('submit', async (e) => {
     if (isNaN(start) || isNaN(end) || start < 0 || end <= start) { alert("Please enter valid start and end times for the section (end must be greater than start)."); return; }
     if (!lyrics) { alert("Lyrics are required for inpainting."); return; }
 
+    // Get form input values for tags and prompt
+    const tags = parseTags(document.getElementById('inpaint-tags').value);
+    const prompt = document.getElementById('inpaint-prompt').value || null;
+    const instrumental = document.getElementById('inpaint-instrumental').checked;
+    
+    /* @tweakable The priority order for which parameters to keep when all three are provided (inpaint) */
+    const paramPriority = ["lyrics", "prompt", "tags"];
+
+    // Create base payload 
     const payload = {
         ...audioData,
-        tags: parseTags(document.getElementById('inpaint-tags').value),
-        lyrics: lyrics, // Required
-        prompt: document.getElementById('inpaint-prompt').value || null,
-        instrumental: document.getElementById('inpaint-instrumental').checked,
+        lyrics: lyrics, // Required for inpainting
+        instrumental: instrumental,
         prompt_strength: parseFloat(document.getElementById('inpaint-prompt-strength').value) || DEFAULT_PROMPT_STRENGTH,
         seed: parseInt(document.getElementById('inpaint-seed').value) || null,
         webhook_url: document.getElementById('inpaint-webhook-url').value || null,
@@ -832,12 +897,12 @@ inpaintForm.addEventListener('submit', async (e) => {
         selection_crop: document.getElementById('inpaint-selection-crop').checked
     };
 
-    // Remove null/empty optional values
-    Object.keys(payload).forEach(key => {
-        if ((payload[key] === null || payload[key] === '') && !['lyrics', 'sections', 'audio_url', 'audio_base64'].includes(key)) { // Keep required
-            if (payload[key] === null) delete payload[key];
-        }
-    });
+    // Since lyrics is required for inpainting, we only need to decide between prompt and tags
+    if (prompt) {
+        payload.prompt = prompt;
+    } else if (tags && tags.length > 0) {
+        payload.tags = tags;
+    }
 
     submitTask('inpaint', payload, inpaintResponseOutput);
 });
