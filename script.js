@@ -371,9 +371,14 @@ async function saveSongToDatabase(songData) {
             audio_url: songData.audio_url,
             tags: songData.tags || [],
             prompt: songData.prompt || '',
-            lyrics: songData.lyrics || '', // Add lyrics field
+            lyrics: songData.lyrics || '',
+            instrumental: songData.instrumental || false,
+            prompt_strength: songData.prompt_strength || DEFAULT_PROMPT_STRENGTH,
+            seed: songData.seed || null,
+            output_format: songData.output_format || DEFAULT_OUTPUT_FORMAT,
             likes: 0,
-            task_id: songData.task_id
+            task_id: songData.task_id,
+            requestType: songData.requestType || 'generate'
         });
         
         console.log('Saved song to database:', song);
@@ -492,7 +497,12 @@ function storeTaskData(taskId, type, payload) {
         type,
         tags: payload.tags || DEFAULT_TAGS,
         prompt: payload.prompt || '',
-        lyrics: payload.lyrics || ''
+        lyrics: payload.lyrics || '',
+        instrumental: payload.instrumental || false,
+        prompt_strength: payload.prompt_strength || DEFAULT_PROMPT_STRENGTH,
+        seed: payload.seed || null,
+        output_format: payload.output_format || DEFAULT_OUTPUT_FORMAT,
+        requestTime: new Date().toISOString()
     };
     
     // Limit storage size by removing oldest entries if needed
@@ -593,14 +603,22 @@ function updateStatusDisplay(data) {
             a.rel = 'noopener noreferrer';
             songLinksDiv.appendChild(a);
             
-            // Save the song to the database
+            // Get stored task data
+            const taskDataForSong = taskData[data.task_id] || {};
+            
+            // Save the song to the database with enhanced data
             saveSongToDatabase({
                 title: `Song from ${new Date().toLocaleDateString()}`,
                 audio_url: url,
-                tags: getTaskTags(data.task_id),
-                prompt: getTaskPrompt(data.task_id),
-                lyrics: taskData[data.task_id]?.lyrics || '',  
-                task_id: data.task_id
+                tags: taskDataForSong.tags || DEFAULT_TAGS,
+                prompt: taskDataForSong.prompt || '',
+                lyrics: taskDataForSong.lyrics || '',
+                instrumental: taskDataForSong.instrumental || false,
+                prompt_strength: taskDataForSong.prompt_strength || DEFAULT_PROMPT_STRENGTH,
+                seed: taskDataForSong.seed || null,
+                output_format: taskDataForSong.output_format || DEFAULT_OUTPUT_FORMAT,
+                task_id: data.task_id,
+                requestType: taskDataForSong.type || 'generate'
             });
         });
     } else if (data.status === 'FAILURE') {
