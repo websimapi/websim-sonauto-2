@@ -99,7 +99,7 @@ function initDetailedView() {
         modalContent.appendChild(closeButton);
         modalContent.appendChild(songDetails);
         modalOverlay.appendChild(modalContent);
-        document.body.appendChild(modOverlay);
+        document.body.appendChild(modalOverlay);
         
         // Close modal when clicking outside
         modalOverlay.addEventListener('click', (e) => {
@@ -997,6 +997,7 @@ def poll_status_task(sid, api_key, task_id):
     # Clean up after loop finishes or breaks
     stop_polling_for_task(sid, task_id)
     logging.info(f"[SID: {sid}] Polling thread finished for task: {task_id}")
+    # Initial status is fetched by the thread itself
 
 
 def stop_polling_for_task(sid, task_id):

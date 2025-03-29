@@ -45,6 +45,18 @@ export const DETAILED_VIEW_HEIGHT = 500;
 /* @tweakable Width of the detailed view modal (in px) */
 export const DETAILED_VIEW_WIDTH = 600;
 
+/* @tweakable Background color for the modal overlay */
+export const MODAL_OVERLAY_BACKGROUND = "rgba(0, 0, 0, 0.7)";
+
+/* @tweakable Border radius for the modal content (in px) */
+export const MODAL_CONTENT_BORDER_RADIUS = 8;
+
+/* @tweakable Font size for the modal close button (in px) */
+export const MODAL_CLOSE_BUTTON_SIZE = 24;
+
+/* @tweakable Animation duration for modal transitions (in ms) */
+export const MODAL_ANIMATION_DURATION = 300;
+
 /* @tweakable Whether to store task data when tasks are submitted */
 export const ENABLE_TASK_STORAGE = true;
 
