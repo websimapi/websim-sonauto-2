@@ -1,6 +1,7 @@
 import { API_BASE_URL, DEFAULT_PROMPT_STRENGTH, WEBSOCKET_URL, STATUS_POLL_INTERVAL, DEFAULT_NUM_SONGS, DEFAULT_OUTPUT_FORMAT, SONG_COLLECTION_TYPE, GALLERY_ITEMS_PER_PAGE } from './config.js';
 import { io } from "socket.io-client";
-import JSZip from 'jszip';
+// Use named import for JSZip as it doesn't have a default export
+import * as JSZip from 'jszip';
 import { saveAs } from 'file-saver';
 
 // --- Websim Database ---
@@ -948,7 +949,7 @@ def handle_get_status(data, sid_override=None):
 
     // Check if polling is already active for this task/client
     with poll_lock:
-        if (sid in active_status_polls && task_id in active_status_polls.get(sid, {})):
+        if (sid in active_status_polls and task_id in active_status_polls.get(sid, {})):
             logging.info(f"[SID: {sid}] Polling already active for task {task_id}. Triggering immediate status send.")
             // Fetch current status once immediately and send it back,
             // as the frontend might have cleared its display expecting a fresh update.
