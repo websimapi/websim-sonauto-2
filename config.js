@@ -32,3 +32,12 @@ export const GALLERY_SORT_NEWEST_FIRST = true;
 
 /* @tweakable Allow users to like songs in gallery */
 export const GALLERY_ENABLE_LIKES = true;
+
+/* @tweakable Whether to store task data when tasks are submitted */
+export const ENABLE_TASK_STORAGE = true;
+
+/* @tweakable Maximum number of task data entries to keep in memory */
+export const MAX_TASK_STORAGE = 50;
+
+/* @tweakable Default tags to use if no tags are provided */
+export const DEFAULT_TAGS = ["sonauto", "ai-generated"];

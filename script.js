@@ -268,7 +268,7 @@ function setupWebSocket() {
         // If a task_id is returned, populate status form and potentially trigger status check
         if (data.response && data.response.task_id) {
             // Store task data for later use when saving songs
-            storeTaskData(data.response.task_id, data.requestType, data.payload);
+            storeTaskData(data.response.task_id, data.requestType, data.payload || {});
             
             statusTaskIdInput.value = data.response.task_id;
             // Automatically request status updates for this new task
@@ -314,14 +314,33 @@ function setupWebSocket() {
 // Store task data to reference later when saving songs
 const taskData = {};
 
+/* @tweakable Whether to store task data when tasks are submitted */
+export const ENABLE_TASK_STORAGE = true;
+
+/* @tweakable Maximum number of task data entries to keep in memory */
+export const MAX_TASK_STORAGE = 50;
+
+/* @tweakable Default tags to use if no tags are provided */
+export const DEFAULT_TAGS = ["sonauto", "ai-generated"];
+
 // Function to store task tags when a task is submitted
 function storeTaskData(taskId, type, payload) {
+    if (!ENABLE_TASK_STORAGE) return;
+    
+    // Safely access payload properties with fallbacks
     taskData[taskId] = {
         type,
-        tags: payload.tags || [],
+        tags: payload.tags || DEFAULT_TAGS,
         prompt: payload.prompt || '',
         lyrics: payload.lyrics || ''
     };
+    
+    // Limit storage size by removing oldest entries if needed
+    const taskIds = Object.keys(taskData);
+    if (taskIds.length > MAX_TASK_STORAGE) {
+        const oldestTaskId = taskIds[0];
+        delete taskData[oldestTaskId];
+    }
 }
 
 // Functions to retrieve task data
