@@ -1,931 +1,1073 @@
-// Remove the invalid line
-/* @tweakable Maximum number of items to display in the gallery initially */
-const MAX_GALLERY_ITEMS = 20;
-
-import * as CONFIG from './config.js';
+import { API_BASE_URL, DEFAULT_PROMPT_STRENGTH, WEBSOCKET_URL, STATUS_POLL_INTERVAL, DEFAULT_NUM_SONGS, DEFAULT_OUTPUT_FORMAT, GALLERY_TITLE, GALLERY_MAX_DISPLAY, GALLERY_SORT_NEWEST_FIRST, GALLERY_ENABLE_LIKES } from './config.js';
 import { io } from "socket.io-client";
 
-// Initialize WebsimSocket
-const room = new WebsimSocket();
+// --- Socket.IO Connection ---
+let socket; // Declare socket variable
+let room; // WebsimSocket for database records
 
-let socket; // WebSocket connection instance
-let currentTaskId = null; // Track the currently subscribed task ID
+// --- DOM Elements ---
+const apiKeyInput = document.getElementById('api-key');
+const tabButtons = document.querySelectorAll('.tab-button');
+const tabContents = document.querySelectorAll('.tab-content');
 
-// Function to connect WebSocket
-function connectWebSocket() {
-    if (socket && socket.connected) {
-        console.log('WebSocket already connected.');
-        return;
-    }
-    if (socket) {
-        socket.disconnect(); // Disconnect previous if exists
-    }
+const generateForm = document.getElementById('generate-form');
+const generateResponseOutput = document.getElementById('generate-response').querySelector('code');
 
-    console.log(`Attempting to connect WebSocket to: ${CONFIG.WEBSOCKET_URL}`);
-    socket = io(CONFIG.WEBSOCKET_URL, {
-        transports: ['websocket'], // Force WebSocket transport
-        reconnectionAttempts: 5,
-        timeout: 10000,
-    });
+const extendForm = document.getElementById('extend-form');
+const extendAudioSourceSelect = document.getElementById('extend-audio-source');
+const extendAudioUrlGroup = document.getElementById('extend-audio-url-group');
+const extendAudioUploadGroup = document.getElementById('extend-audio-upload-group');
+const extendResponseOutput = document.getElementById('extend-response').querySelector('code');
 
-    socket.on('connect', () => {
-        console.log('WebSocket connected successfully:', socket.id);
-        // Optionally: Indicate connection status in UI
-        // document.getElementById('connection-status').textContent = 'Connected';
-        // document.getElementById('connection-status').style.color = 'green';
+const inpaintForm = document.getElementById('inpaint-form');
+const inpaintAudioSourceSelect = document.getElementById('inpaint-audio-source');
+const inpaintAudioUrlGroup = document.getElementById('inpaint-audio-url-group');
+const inpaintAudioUploadGroup = document.getElementById('inpaint-audio-upload-group');
+const inpaintResponseOutput = document.getElementById('inpaint-response').querySelector('code');
 
-        // Re-subscribe if there was a task ID being tracked
-        if (currentTaskId) {
-            console.log(`Re-subscribing to task ${currentTaskId} after reconnection.`);
-            socket.emit('subscribe_status', { task_id: currentTaskId });
-        }
-    });
+const statusForm = document.getElementById('status-form');
+const statusResponseOutput = document.getElementById('status-response').querySelector('code');
+const statusUpdatesDiv = document.getElementById('status-updates');
+const songLinksDiv = document.getElementById('song-links');
+const statusTaskIdInput = document.getElementById('status-task-id'); // Get the input field
+const galleryContainer = document.getElementById('gallery-songs');
+const galleryTitle = document.getElementById('gallery-title');
+const galleryRefreshButton = document.getElementById('gallery-refresh');
+const gallerySortSelect = document.getElementById('gallery-sort');
 
-    socket.on('disconnect', (reason) => {
-        console.warn('WebSocket disconnected:', reason);
-        // Optionally: Indicate disconnection status in UI
-        // document.getElementById('connection-status').textContent = 'Disconnected';
-        // document.getElementById('connection-status').style.color = 'red';
-        if (reason === 'io server disconnect') {
-            // The server explicitly disconnected the socket, probably intentional
-            socket.connect(); // Attempt to reconnect manually if needed
-        }
-        // else the socket will automatically try to reconnect for other reasons
-    });
+const downloadBackendButton = document.getElementById('download-backend-button');
 
-    socket.on('connect_error', (error) => {
-        console.error('WebSocket connection error:', error);
-        // Optionally: Update UI to show connection error
-        // document.getElementById('connection-status').textContent = 'Connection Error';
-        // document.getElementById('connection-status').style.color = 'orange';
-        updateResponseOutput('status-response', { error: `WebSocket connection error: ${error.message}` });
-    });
-
-    socket.on('error', (error) => {
-        console.error('WebSocket error:', error);
-        updateResponseOutput('status-response', { error: `WebSocket error: ${error.message}` });
-    });
-
-    // Listen for status updates from the backend
-    socket.on('status_update', (data) => {
-        console.log('Received status update:', data);
-        if (data.task_id === currentTaskId) {
-            handleStatusUpdate(data);
-            // If successful, save to database and refresh gallery
-            if (data.status === 'SUCCESS' && data.song_urls && data.song_urls.length > 0) {
-                saveSongToDatabase(data.original_request, data.song_urls, data.task_id);
-            }
-        } else {
-            console.log(`Ignoring status update for task ${data.task_id} (currently tracking ${currentTaskId})`);
-        }
-    });
-
-     // Listen for initial response containing the task ID
-    socket.on('generation_response', (data) => {
-        console.log('Received generation response:', data);
-        if (data.error) {
-             console.error("Generation failed:", data.error);
-             updateResponseOutput(data.form_id + '-response', data); // Show error in the specific form's response area
-             alert(`Error starting generation: ${data.error}`);
-        } else if (data.task_id) {
-            updateResponseOutput(data.form_id + '-response', { task_id: data.task_id, message: "Task started..." });
-            // Automatically subscribe to updates for this new task
-            subscribeToTaskStatus(data.task_id);
-            document.getElementById('status-task-id').value = data.task_id; // Update status input field
-            // Clear the specific form's response area after a delay, status will show below
-            setTimeout(() => {
-                updateResponseOutput(data.form_id + '-response', {});
-            }, 3000);
-        }
-    });
-}
-
-
-// Function to update response areas
-function updateResponseOutput(elementId, data) {
-    const outputElement = document.getElementById(elementId);
-    if (outputElement) {
-        const codeElement = outputElement.querySelector('pre code');
-        if (codeElement) {
-            codeElement.textContent = JSON.stringify(data, null, 2);
-        } else {
-            console.warn(`Could not find 'pre code' element within #${elementId}`);
-            outputElement.textContent = JSON.stringify(data, null, 2); // Fallback
-        }
-    } else {
-        console.warn(`Element with ID ${elementId} not found.`);
-    }
-}
-
-// Function to handle status updates received via WebSocket
-function handleStatusUpdate(data) {
-    // Update the main status response area
-    updateResponseOutput('status-response', data);
-
-    // Add status to history log
-    const statusUpdatesDiv = document.getElementById('status-updates');
-    const statusElement = document.createElement('p');
-    const timestamp = new Date().toLocaleTimeString();
-    statusElement.className = `status-${data.status || 'UNKNOWN'}`; // Add class for styling
-    statusElement.textContent = `[${timestamp}] Status: ${data.status || 'UNKNOWN'} ${data.message ? '- ' + data.message : ''}`;
-    // Prepend to show latest status first
-    if (statusUpdatesDiv.firstChild) {
-        statusUpdatesDiv.insertBefore(statusElement, statusUpdatesDiv.firstChild);
-    } else {
-        statusUpdatesDiv.appendChild(statusElement);
-    }
-
-
-    // Handle success - display links/player
-    const songLinksDiv = document.getElementById('song-links');
-    if (data.status === 'SUCCESS') {
-        songLinksDiv.innerHTML = ''; // Clear previous links/players
-        if (data.song_urls && data.song_urls.length > 0) {
-             data.song_urls.forEach((url, index) => {
-                const link = document.createElement('a');
-                link.href = url;
-                link.textContent = `Download Song ${index + 1}`;
-                link.target = '_blank'; // Open in new tab
-                link.download = `sonauto_song_${currentTaskId}_${index + 1}.${url.split('.').pop() || 'ogg'}`; // Suggest filename
-
-                const audio = document.createElement('audio');
-                audio.controls = true;
-                audio.src = url;
-
-                const container = document.createElement('div');
-                container.appendChild(link);
-                container.appendChild(audio);
-                songLinksDiv.appendChild(container);
-            });
-        } else {
-            songLinksDiv.textContent = 'Success status received, but no song URLs provided.';
-        }
-    } else if (data.status === 'FAILURE') {
-         songLinksDiv.innerHTML = `<p style="color: red;">Generation failed: ${data.message || 'Unknown error'}</p>`;
-    }
-}
-
-// Function to clear status history and links
-function clearStatusDisplay() {
-    document.getElementById('status-updates').innerHTML = '';
-    document.getElementById('song-links').innerHTML = '';
-    updateResponseOutput('status-response', {});
-}
-
-// Function to get API key
+// --- Helper Functions ---
 function getApiKey() {
-    const apiKey = document.getElementById('api-key').value;
-    if (!apiKey) {
-        alert('Please enter your API Key in the Authentication section.');
-        return null;
-    }
-    return apiKey;
+    return apiKeyInput.value.trim();
 }
 
-// Helper to read file as Base64
-function readFileAsBase64(file) {
+function displayResponse(outputElement, data) {
+    outputElement.textContent = JSON.stringify(data, null, 2);
+}
+
+function displayError(outputElement, errorData) {
+    console.error("API/Socket Error:", errorData);
+    const message = errorData.message || errorData.error || 'An unknown error occurred.';
+    const detail = errorData.detail ? `\nDetail: ${JSON.stringify(errorData.detail)}` : '';
+    outputElement.textContent = `Error: ${message}${detail}`;
+}
+
+function parseTags(tagsString) {
+    return tagsString.split(',').map(tag => tag.trim()).filter(tag => tag);
+}
+
+async function readFileAsBase64(file) {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
-        reader.onload = () => resolve(reader.result.split(',')[1]); // Get base64 part
-        reader.onerror = error => reject(error);
+        reader.onload = () => {
+            const base64String = reader.result.split(',')[1];
+            resolve(base64String);
+        };
+        reader.onerror = (error) => reject(error);
         reader.readAsDataURL(file);
     });
 }
 
-// Helper function to safely parse JSON numbers
-function parseNumber(value, defaultValue = null) {
-    if (value === null || value === undefined || value === '') return defaultValue;
-    const num = Number(value);
-    return isNaN(num) ? defaultValue : num;
+// --- Initialize Database Connection ---
+function initDatabase() {
+    // Initialize WebsimSocket
+    room = new WebsimSocket();
+    
+    // Update gallery title from config
+    galleryTitle.textContent = GALLERY_TITLE;
+    
+    // Load initial songs
+    loadGallerySongs();
+    
+    // Add event listeners for gallery
+    galleryRefreshButton.addEventListener('click', loadGallerySongs);
+    gallerySortSelect.addEventListener('change', loadGallerySongs);
+    
+    // Subscribe to song collection changes
+    room.collection('song').subscribe(songs => {
+        renderGallerySongs(songs);
+    });
 }
 
-// Function to handle form submissions via WebSocket
-async function handleFormSubmit(event, endpoint) {
-    event.preventDefault();
+// --- Load and Render Gallery Songs ---
+function loadGallerySongs() {
+    galleryContainer.innerHTML = '<div class="gallery-loading">Loading songs from database...</div>';
+    
+    // Get songs from database
+    const songs = room.collection('song').getList();
+    renderGallerySongs(songs);
+}
+
+function renderGallerySongs(songs) {
+    // If no songs yet, show message
+    if (!songs || songs.length === 0) {
+        galleryContainer.innerHTML = '<div class="gallery-loading">No songs in the gallery yet. Generate a song to be the first!</div>';
+        return;
+    }
+    
+    // Sort songs based on selected option
+    const sortOption = gallerySortSelect.value;
+    let sortedSongs = [...songs];
+    
+    if (sortOption === 'newest' || (sortOption === '' && GALLERY_SORT_NEWEST_FIRST)) {
+        // Already sorted newest first by default
+    } else if (sortOption === 'oldest') {
+        sortedSongs.reverse();
+    } else if (sortOption === 'most-liked') {
+        sortedSongs.sort((a, b) => (b.likes || 0) - (a.likes || 0));
+    }
+    
+    // Limit number of displayed songs
+    sortedSongs = sortedSongs.slice(0, GALLERY_MAX_DISPLAY);
+    
+    // Clear container
+    galleryContainer.innerHTML = '';
+    
+    // Render each song card
+    sortedSongs.forEach(song => {
+        const songCard = document.createElement('div');
+        songCard.className = 'song-card';
+        
+        // Create song title
+        const title = document.createElement('div');
+        title.className = 'song-card-title';
+        title.textContent = song.title || 'Untitled Song';
+        
+        // Create song info
+        const info = document.createElement('div');
+        info.className = 'song-card-info';
+        info.textContent = `Created by ${song.username} on ${new Date(song.created_at).toLocaleDateString()}`;
+        
+        // Create tags container
+        const tagsContainer = document.createElement('div');
+        tagsContainer.className = 'song-card-tags';
+        
+        // Add tags
+        if (song.tags && song.tags.length > 0) {
+            song.tags.forEach(tag => {
+                const tagSpan = document.createElement('span');
+                tagSpan.className = 'song-card-tag';
+                tagSpan.textContent = tag;
+                tagsContainer.appendChild(tagSpan);
+            });
+        }
+        
+        // Create audio player
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.src = song.audio_url;
+        
+        // Create controls container
+        const controls = document.createElement('div');
+        controls.className = 'song-card-controls';
+        
+        // Create like button if enabled
+        if (GALLERY_ENABLE_LIKES) {
+            const likeButton = document.createElement('div');
+            likeButton.className = `song-card-like ${song.liked ? 'liked' : ''}`;
+            likeButton.innerHTML = `<span class="like-icon">♥</span> <span class="like-count">${song.likes || 0}</span>`;
+            
+            likeButton.addEventListener('click', async () => {
+                // Toggle like status
+                if (!song.liked) {
+                    // Add like
+                    await room.collection('like').create({
+                        song_id: song.id
+                    });
+                    
+                    // Update song with new like count
+                    const newLikeCount = (song.likes || 0) + 1;
+                    await room.collection('song').update(song.id, {
+                        likes: newLikeCount
+                    });
+                    
+                    // Update UI immediately
+                    likeButton.classList.add('liked');
+                    likeButton.querySelector('.like-count').textContent = newLikeCount;
+                }
+            });
+            
+            controls.appendChild(likeButton);
+        }
+        
+        // Add all elements to card
+        songCard.appendChild(title);
+        songCard.appendChild(info);
+        songCard.appendChild(tagsContainer);
+        songCard.appendChild(audio);
+        songCard.appendChild(controls);
+        
+        // Add card to container
+        galleryContainer.appendChild(songCard);
+    });
+}
+
+// Function to save a song to the database
+async function saveSongToDatabase(songData) {
+    try {
+        // Create new song record
+        const song = await room.collection('song').create({
+            title: songData.title || `Song ${Math.floor(Math.random() * 1000)}`,
+            audio_url: songData.audio_url,
+            tags: songData.tags || [],
+            prompt: songData.prompt || '',
+            likes: 0,
+            task_id: songData.task_id
+        });
+        
+        console.log('Saved song to database:', song);
+        return song;
+    } catch (error) {
+        console.error('Error saving song to database:', error);
+        return null;
+    }
+}
+
+// --- WebSocket Setup and Event Handling ---
+function setupWebSocket() {
+    // Disconnect previous socket if exists
+    if (socket && socket.connected) {
+        socket.disconnect();
+    }
+
+    console.log(`Attempting to connect to WebSocket at ${WEBSOCKET_URL}...`);
+    // Explicitly allow transports, starting with websocket
+    socket = io(WEBSOCKET_URL, {
+        transports: ['websocket', 'polling'] // Try WebSocket first, fallback to polling
+    });
+
+    socket.on('connect', () => {
+        console.log('WebSocket connected successfully. ID:', socket.id);
+        // Maybe update UI to show connected status
+    });
+
+    socket.on('disconnect', (reason) => {
+        console.log('WebSocket disconnected:', reason);
+        // Maybe update UI to show disconnected status
+        // Optionally attempt reconnection or notify user
+    });
+
+    socket.on('connect_error', (error) => {
+        console.error('WebSocket connection error:', error);
+        displayError(generateResponseOutput, { message: `WebSocket connection failed: ${error.message}. Ensure the backend proxy is running and accessible at ${WEBSOCKET_URL}. Check browser console for details.`});
+        // Display error prominently, maybe disable forms
+    });
+
+    // --- Generic Response/Error Handling ---
+    socket.on('task_response', (data) => {
+        console.log('Received task_response:', data);
+        let outputElement;
+        switch (data.requestType) {
+            case 'generate': outputElement = generateResponseOutput; break;
+            case 'extend': outputElement = extendResponseOutput; break;
+            case 'inpaint': outputElement = inpaintResponseOutput; break;
+            default: console.warn("Unknown task type in response:", data.requestType); return;
+        }
+        displayResponse(outputElement, data.response);
+        // If a task_id is returned, populate status form and potentially trigger status check
+        if (data.response && data.response.task_id) {
+            // Store task data for later use when saving songs
+            storeTaskData(data.response.task_id, data.requestType, data.payload);
+            
+            statusTaskIdInput.value = data.response.task_id;
+            // Automatically request status updates for this new task
+            requestStatusUpdates(data.response.task_id);
+        }
+    });
+
+    socket.on('status_update', (data) => {
+        console.log('Received status_update:', data);
+        // Only update if the status tab is active or if the task ID matches the one being viewed
+        const currentTaskIdInForm = statusTaskIdInput.value;
+        if (data.taskId === currentTaskIdInForm) {
+            displayResponse(statusResponseOutput, data.statusData); // Display full status object
+            updateStatusDisplay(data.statusData); // Update the history/links part
+        } else {
+            console.log(`Status update for ${data.taskId} ignored, currently viewing ${currentTaskIdInForm}`);
+        }
+    });
+
+    socket.on('api_error', (errorData) => {
+        console.error('Received API Error:', errorData);
+        let outputElement;
+        // Attempt to determine which request caused the error, fallback to a general area
+        // Note: This relies on the backend sending back the original request type.
+        switch (errorData.requestType) {
+            case 'generate': outputElement = generateResponseOutput; break;
+            case 'extend': outputElement = extendResponseOutput; break;
+            case 'inpaint': outputElement = inpaintResponseOutput; break;
+            case 'status': outputElement = statusResponseOutput; break;
+            default:
+                console.warn("API error for unknown request type:", errorData.requestType, "Displaying in generate tab.");
+                outputElement = generateResponseOutput; // Default display area
+        }
+        if (errorData.context === 'status_polling') {
+            outputElement = statusResponseOutput; // Errors during status polling go to the status tab
+            statusUpdatesDiv.innerHTML = '<p style="color: red;">Error fetching status updates.</p>';
+        }
+
+        displayError(outputElement, errorData); // Use the centralized error display
+    });
+}
+
+// Store task data to reference later when saving songs
+const taskData = {};
+
+// Function to store task tags when a task is submitted
+function storeTaskData(taskId, type, payload) {
+    taskData[taskId] = {
+        type,
+        tags: payload.tags || [],
+        prompt: payload.prompt || '',
+        lyrics: payload.lyrics || ''
+    };
+}
+
+// Functions to retrieve task data
+function getTaskTags(taskId) {
+    return taskData[taskId]?.tags || [];
+}
+
+function getTaskPrompt(taskId) {
+    return taskData[taskId]?.prompt || '';
+}
+
+// --- Function to Send Requests via WebSocket ---
+function submitTask(type, payload, outputElement) {
+    const apiKey = getApiKey();
+    if (!apiKey) {
+        alert("Please enter your API Key.");
+        return;
+    }
     if (!socket || !socket.connected) {
-        alert('WebSocket is not connected. Please wait or check the console.');
-        connectWebSocket(); // Attempt to reconnect
+        alert("WebSocket is not connected. Please ensure the backend is running and refresh the page.");
+        // Optionally try to reconnect here: setupWebSocket();
         return;
     }
 
+    outputElement.textContent = 'Sending request via WebSocket...';
+    console.log(`Emitting '${type}_task':`, { apiKey: "key_hidden", payload }); // Avoid logging key
+
+    // Send the request type, API key, and payload
+    socket.emit('submit_task', {
+        type: type,
+        apiKey: apiKey, // Send the key here
+        payload: payload
+    });
+}
+
+// --- Function to Request Status Updates ---
+function requestStatusUpdates(taskId) {
     const apiKey = getApiKey();
-    if (!apiKey) return;
+    if (!apiKey) {
+        alert("Please enter your API Key to check status.");
+        return;
+    }
+    if (!taskId) {
+        alert("Please enter a Task ID to check status.");
+        return;
+    }
+    if (!socket || !socket.connected) {
+        alert("WebSocket is not connected. Please ensure the backend is running and refresh the page.");
+        return;
+    }
 
-    const form = event.target;
-    const formId = form.id.split('-')[0]; // e.g., 'generate', 'extend', 'inpaint'
-    const responseElementId = `${formId}-response`;
-    updateResponseOutput(responseElementId, { status: "Sending request..." });
-    clearStatusDisplay(); // Clear previous status info
+    // Clear previous results when requesting a new task's status
+    statusResponseOutput.textContent = 'Requesting status updates...';
+    statusUpdatesDiv.innerHTML = '';
+    songLinksDiv.innerHTML = '';
 
+    console.log(`Emitting 'get_status':`, { taskId });
+    socket.emit('get_status', {
+        apiKey: apiKey, // Send key for authentication
+        taskId: taskId
+    });
+}
+
+// --- Update status display function to save songs to database when completed ---
+function updateStatusDisplay(data) {
+    // Don't clear here, append or manage history intelligently if needed
+    // statusUpdatesDiv.innerHTML = ''; // Let's append new statuses instead
+    songLinksDiv.innerHTML = ''; // Clear old links
+
+    const statusHistory = data.status_history || [{ status: data.status, timestamp: new Date().toISOString() }]; // Use history if available
+
+    // Clear existing content before redrawing history (optional, could append)
+    statusUpdatesDiv.innerHTML = '';
+
+    statusHistory.slice().reverse().forEach(update => { // Show latest first
+        const p = document.createElement('p');
+        p.classList.add(`status-${update.status.replace(/ /g, '_')}`); // Replace spaces for CSS class names
+        const timestamp = new Date(update.timestamp).toLocaleString();
+        p.textContent = `${timestamp}: ${update.status}`;
+        statusUpdatesDiv.appendChild(p); // Append new status updates
+    });
+
+    // Display song links if successful
+    if (data.status === 'SUCCESS' && data.song_paths && data.song_paths.length > 0) {
+        data.song_paths.forEach((url, index) => {
+            const a = document.createElement('a');
+            a.href = url;
+            a.textContent = `Download Song ${index + 1}`;
+            a.target = '_blank'; // Open in new tab
+            a.rel = 'noopener noreferrer';
+            songLinksDiv.appendChild(a);
+            
+            // Save the song to the database
+            saveSongToDatabase({
+                title: `Song from ${new Date().toLocaleString()}`,
+                audio_url: url,
+                tags: getTaskTags(data.task_id),
+                prompt: getTaskPrompt(data.task_id),
+                task_id: data.task_id
+            });
+        });
+    } else if (data.status === 'FAILURE') {
+        // Optionally display failure message more prominently
+        const p = document.createElement('p');
+        p.classList.add('status-FAILURE');
+        p.textContent = `Task Failed. Reason: ${data.error_message || 'Unknown error'}`;
+        if (statusUpdatesDiv.firstChild) {
+            statusUpdatesDiv.insertBefore(p, statusUpdatesDiv.firstChild);
+        } else {
+            statusUpdatesDiv.appendChild(p);
+        }
+    }
+}
+
+// --- Event Listeners ---
+
+// Tab Switching
+tabButtons.forEach(button => {
+    button.addEventListener('click', () => {
+        const targetId = button.dataset.target;
+
+        // Deactivate all buttons and content
+        tabButtons.forEach(btn => btn.classList.remove('active'));
+        tabContents.forEach(content => content.classList.remove('active'));
+
+        // Activate the clicked button and corresponding content
+        button.classList.add('active');
+        document.getElementById(targetId).classList.add('active');
+    });
+});
+
+// Enable/Disable Bit Rate Select based on Format
+function handleOutputFormatChange(formatSelectId, bitRateSelectId) {
+    const formatSelect = document.getElementById(formatSelectId);
+    const bitRateSelect = document.getElementById(bitRateSelectId);
+    if (formatSelect && bitRateSelect) {
+        formatSelect.addEventListener('change', () => {
+            const selectedFormat = formatSelect.value;
+            bitRateSelect.disabled = !(selectedFormat === 'mp3' || selectedFormat === 'm4a');
+            if (bitRateSelect.disabled) {
+                bitRateSelect.value = ''; // Reset bit rate if disabled
+            }
+        });
+        // Initial check
+        const initialFormat = formatSelect.value;
+        bitRateSelect.disabled = !(initialFormat === 'mp3' || initialFormat === 'm4a');
+        if (bitRateSelect.disabled) {
+            bitRateSelect.value = ''; // Reset bit rate if disabled
+        }
+    }
+}
+handleOutputFormatChange('generate-output-format', 'generate-output-bit-rate');
+handleOutputFormatChange('extend-output-format', 'extend-output-bit-rate');
+handleOutputFormatChange('inpaint-output-format', 'inpaint-output-bit-rate');
+
+// Handle Audio Source Selection (URL vs Upload)
+function handleAudioSourceChange(sourceSelectId, urlGroupId, uploadGroupId) {
+    const sourceSelect = document.getElementById(sourceSelectId);
+    const urlGroup = document.getElementById(urlGroupId);
+    const uploadGroup = document.getElementById(uploadGroupId);
+
+    if (sourceSelect && urlGroup && uploadGroup) {
+        sourceSelect.addEventListener('change', () => {
+            if (sourceSelect.value === 'url') {
+                urlGroup.style.display = 'block';
+                uploadGroup.style.display = 'none';
+            } else {
+                urlGroup.style.display = 'none';
+                uploadGroup.style.display = 'block';
+            }
+        });
+        // Initial state
+        if (sourceSelect.value === 'url') {
+            urlGroup.style.display = 'block';
+            uploadGroup.style.display = 'none';
+        } else {
+            urlGroup.style.display = 'none';
+            uploadGroup.style.display = 'block';
+        }
+    }
+}
+handleAudioSourceChange('extend-audio-source', 'extend-audio-url-group', 'extend-audio-upload-group');
+handleAudioSourceChange('inpaint-audio-source', 'inpaint-audio-url-group', 'inpaint-audio-upload-group');
+
+// Generate Form Submission
+generateForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
     const payload = {
-        // Common fields
-        tags: form.elements[`${formId}-tags`]?.value.split(',').map(t => t.trim()).filter(t => t) || undefined,
-        lyrics: form.elements[`${formId}-lyrics`]?.value || undefined,
-        prompt: form.elements[`${formId}-prompt`]?.value || undefined,
-        instrumental: form.elements[`${formId}-instrumental`]?.checked || false,
-        prompt_strength: parseNumber(form.elements[`${formId}-prompt-strength`]?.value, CONFIG.DEFAULT_PROMPT_STRENGTH),
-        seed: parseNumber(form.elements[`${formId}-seed`]?.value),
-        webhook_url: form.elements[`${formId}-webhook-url`]?.value || undefined,
-        num_songs: parseNumber(form.elements[`${formId}-num-songs`]?.value, CONFIG.DEFAULT_NUM_SONGS),
-        output_format: form.elements[`${formId}-output-format`]?.value || CONFIG.DEFAULT_OUTPUT_FORMAT,
-        output_bit_rate: parseNumber(form.elements[`${formId}-output-bit-rate`]?.value),
+        tags: parseTags(document.getElementById('generate-tags').value),
+        lyrics: document.getElementById('generate-lyrics').value || null,
+        prompt: document.getElementById('generate-prompt').value || null,
+        instrumental: document.getElementById('generate-instrumental').checked,
+        prompt_strength: parseFloat(document.getElementById('generate-prompt-strength').value) || DEFAULT_PROMPT_STRENGTH,
+        seed: parseInt(document.getElementById('generate-seed').value) || null,
+        webhook_url: document.getElementById('generate-webhook-url').value || null,
+        num_songs: parseInt(document.getElementById('generate-num-songs').value) || DEFAULT_NUM_SONGS,
+        output_format: document.getElementById('generate-output-format').value || DEFAULT_OUTPUT_FORMAT,
+        output_bit_rate: parseInt(document.getElementById('generate-output-bit-rate').value) || null
     };
 
-    // Clean up undefined optional fields
-    Object.keys(payload).forEach(key => payload[key] === undefined && delete payload[key]);
-
-
-    try {
-        // Endpoint specific fields
-        if (endpoint === 'extend' || endpoint === 'inpaint') {
-             const audioSource = form.elements[`${formId}-audio-source`].value;
-             const audioFile = form.elements[`${formId}-audio-file`].files[0];
-             const audioUrl = form.elements[`${formId}-audio-url`].value;
-
-             if (audioSource === 'upload' && audioFile) {
-                 // Upload via websim first to get a URL
-                 try {
-                     updateResponseOutput(responseElementId, { status: "Uploading audio file..." });
-                     const uploadedUrl = await websim.upload(audioFile);
-                     console.log("Uploaded audio URL:", uploadedUrl);
-                     payload.audio_url = uploadedUrl; // Use the uploaded URL
-                      updateResponseOutput(responseElementId, { status: `Audio uploaded: ${uploadedUrl}. Sending request...` });
-                 } catch (uploadError) {
-                     console.error('Error uploading file:', uploadError);
-                     updateResponseOutput(responseElementId, { error: `Failed to upload audio: ${uploadError.message}` });
-                     alert(`Error uploading audio file: ${uploadError.message}`);
-                     return; // Stop if upload failed
-                 }
-             } else if (audioSource === 'url' && audioUrl) {
-                 payload.audio_url = audioUrl;
-             } else if (audioSource === 'upload' && !audioFile) {
-                 alert('Please select an audio file to upload.');
-                 updateResponseOutput(responseElementId, { error: "No audio file selected for upload." });
-                 return;
-             } else if (audioSource === 'url' && !audioUrl) {
-                  alert('Please enter an audio URL.');
-                  updateResponseOutput(responseElementId, { error: "No audio URL provided." });
-                  return;
-             }
-
-            if (endpoint === 'extend') {
-                payload.side = form.elements['extend-side'].value;
-                payload.extend_duration = parseNumber(form.elements['extend-duration'].value);
-                payload.crop_duration = parseNumber(form.elements['extend-crop-duration'].value, 0.0);
-            }
-
-            if (endpoint === 'inpaint') {
-                const start = parseNumber(form.elements['inpaint-sections-start'].value);
-                const end = parseNumber(form.elements['inpaint-sections-end'].value);
-                 if (start === null || end === null || start >= end) {
-                    alert('Please provide valid start and end times for inpainting, with start < end.');
-                    updateResponseOutput(responseElementId, { error: "Invalid inpainting section times." });
-                    return;
-                }
-                payload.sections = [[start, end]]; // API expects [[start, end]]
-                payload.selection_crop = form.elements['inpaint-selection-crop'].checked;
-                if (!payload.lyrics) { // Lyrics are required for inpaint
-                     alert('Lyrics are required for inpainting.');
-                     updateResponseOutput(responseElementId, { error: "Lyrics are required for inpainting." });
-                     return;
-                }
+    // Remove null/empty values unless required or default
+    Object.keys(payload).forEach(key => {
+        if (payload[key] === null || payload[key] === '') {
+            if (!['lyrics', 'prompt', 'seed', 'webhook_url', 'output_bit_rate'].includes(key)) {
+                // delete payload[key]; // Be careful with auto-deleting fields
+            } else if (payload[key] === null) {
+                delete payload[key]; // Only delete if explicitly null and optional
             }
         }
-
-        // Send request via WebSocket
-        console.log(`Sending '${endpoint}' request via WebSocket:`, payload);
-        socket.emit(endpoint, { api_key: apiKey, payload: payload, form_id: formId });
-
-    } catch (error) {
-        console.error(`Error preparing ${endpoint} request:`, error);
-        updateResponseOutput(responseElementId, { error: `Client-side error: ${error.message}` });
-        alert(`An error occurred: ${error.message}`);
-    }
-}
-
-// Function to handle status subscription form
-function handleStatusSubscription(event) {
-    event.preventDefault();
-    if (!socket || !socket.connected) {
-        alert('WebSocket is not connected. Please wait or check the console.');
-        connectWebSocket(); // Attempt connection
-        return;
-    }
-    const taskId = document.getElementById('status-task-id').value;
-    if (!taskId) {
-        alert('Please enter a Task ID.');
-        return;
-    }
-    subscribeToTaskStatus(taskId);
-}
-
-// Function to subscribe to status updates for a specific task ID
-function subscribeToTaskStatus(taskId) {
-    if (!socket || !socket.connected) {
-        console.warn('Cannot subscribe, WebSocket not connected.');
-        alert('WebSocket not connected. Cannot subscribe to status updates.');
-        return;
-    }
-    if (currentTaskId && currentTaskId !== taskId) {
-        // Unsubscribe from the previous task if necessary (optional, backend might handle this)
-        // socket.emit('unsubscribe_status', { task_id: currentTaskId });
-        console.log(`Switched subscription from ${currentTaskId} to ${taskId}`);
-    }
-    if (currentTaskId !== taskId) {
-        clearStatusDisplay(); // Clear display when subscribing to a new task
-        currentTaskId = taskId; // Update the currently tracked task ID
-        console.log(`Subscribing to status updates for Task ID: ${taskId}`);
-        socket.emit('subscribe_status', { task_id: taskId });
-        updateResponseOutput('status-response', { message: `Subscribed to updates for task ${taskId}` });
-    } else {
-         console.log(`Already subscribed to task ${taskId}`);
-         updateResponseOutput('status-response', { message: `Already subscribed to updates for task ${taskId}` });
-    }
-}
-
-// Function to save song data to the database
-async function saveSongToDatabase(requestPayload, songUrls, taskId) {
-    console.log("Attempting to save song to database:", { taskId, songUrls });
-    try {
-        const recordData = {
-            task_id: taskId,
-            request_details: { // Store relevant request details
-                prompt: requestPayload?.prompt,
-                tags: requestPayload?.tags,
-                instrumental: requestPayload?.instrumental,
-                type: requestPayload?.audio_url ? (requestPayload?.sections ? 'inpaint' : 'extend') : 'generate' // Determine type
-            },
-            song_urls: songUrls,
-            // username and created_at are added automatically
-        };
-        const createdRecord = await room.collection(CONFIG.DB_COLLECTION_NAME).create(recordData);
-        console.log("Song saved to database:", createdRecord);
-        // Gallery will update automatically via subscription
-    } catch (error) {
-        console.error("Error saving song to database:", error);
-        // Optionally notify user of DB save error, but the song is still generated
-    }
-}
-
-// Function to render the gallery
-function renderGallery(songs) {
-    const galleryContainer = document.getElementById('gallery-container');
-    if (!galleryContainer) return;
-
-    galleryContainer.innerHTML = ''; // Clear previous content
-
-    if (!songs || songs.length === 0) {
-        galleryContainer.innerHTML = '<p>No generated songs found yet. Generate one above!</p>';
-        return;
-    }
-
-    // Sort songs newest first (getList already does this)
-    // Limit the number of items displayed
-    const itemsToDisplay = songs.slice(0, MAX_GALLERY_ITEMS);
-
-
-    itemsToDisplay.forEach(song => {
-        const item = document.createElement('div');
-        item.className = 'gallery-item';
-
-        // User Info
-        const userInfo = document.createElement('div');
-        userInfo.className = 'user-info';
-        const avatar = document.createElement('img');
-        avatar.src = `https://images.websim.ai/avatar/${song.username}`;
-        avatar.alt = `${song.username}'s avatar`;
-        avatar.className = 'avatar';
-        const usernameSpan = document.createElement('span');
-        usernameSpan.textContent = song.username;
-        const timestampSpan = document.createElement('span');
-        timestampSpan.className = 'timestamp';
-        timestampSpan.textContent = new Date(song.created_at).toLocaleString();
-
-        userInfo.appendChild(avatar);
-        userInfo.appendChild(usernameSpan);
-        userInfo.appendChild(timestampSpan); // Add timestamp
-
-        // Request Details (simplified)
-        const details = document.createElement('p');
-        details.style.fontSize = '0.9em';
-        details.style.color = '#444';
-        details.style.marginBottom = '10px';
-        const reqType = song.request_details?.type || 'generate';
-        let detailText = `Type: ${reqType}`;
-        if (song.request_details?.prompt) {
-            detailText += `, Prompt: "${song.request_details.prompt}"`;
-        } else if (song.request_details?.tags) {
-             detailText += `, Tags: ${song.request_details.tags.join(', ')}`;
-        }
-         if (song.request_details?.instrumental) {
-            detailText += ` (Instrumental)`;
-        }
-        details.textContent = detailText;
-
-
-        // Audio Players
-        const audioWrapper = document.createElement('div');
-        audioWrapper.className = 'audio-wrapper';
-
-        if (song.song_urls && song.song_urls.length > 0) {
-            song.song_urls.forEach((url, index) => {
-                 const playerContainer = document.createElement('div');
-                 playerContainer.className = 'audio-player-container';
-
-                 const audioTitle = document.createElement('div');
-                 audioTitle.className = 'audio-title';
-                 audioTitle.textContent = song.song_urls.length > 1 ? `Song ${index + 1}` : 'Generated Song';
-
-                 const audio = document.createElement('audio');
-                 audio.controls = true;
-                 audio.src = url;
-                 audio.preload = "metadata"; // Only load metadata initially
-
-                 playerContainer.appendChild(audioTitle);
-                 playerContainer.appendChild(audio);
-                 audioWrapper.appendChild(playerContainer);
-            });
-        } else {
-            audioWrapper.textContent = 'No audio URLs available for this entry.';
-        }
-
-        item.appendChild(userInfo);
-        item.appendChild(details);
-        item.appendChild(audioWrapper);
-        galleryContainer.appendChild(item);
     });
-     if (songs.length > MAX_GALLERY_ITEMS) {
-        const notice = document.createElement('p');
-        notice.textContent = `Showing the latest ${MAX_GALLERY_ITEMS} songs.`;
-        notice.style.textAlign = 'center';
-        notice.style.marginTop = '15px';
-        galleryContainer.appendChild(notice);
+    // Ensure at least one of tags, lyrics, or prompt is present
+    if (!payload.tags?.length && !payload.lyrics && !payload.prompt) {
+        alert("Please provide at least one of: Tags, Lyrics, or Prompt.");
+        return; // Stop submission
     }
-}
 
-// Function to handle tab switching
-function handleTabSwitch(event) {
-    if (!event.target.classList.contains('tab-button')) return;
+    submitTask('generate', payload, generateResponseOutput);
+});
 
-    // Deactivate all tabs and content
-    document.querySelectorAll('.tab-button').forEach(button => button.classList.remove('active'));
-    document.querySelectorAll('.tab-content').forEach(content => content.classList.remove('active'));
+// Extend Form Submission
+extendForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
 
-    // Activate clicked tab and corresponding content
-    event.target.classList.add('active');
-    const targetId = event.target.getAttribute('data-target');
-    document.getElementById(targetId).classList.add('active');
-}
+    const audioSource = document.getElementById('extend-audio-source').value;
+    const audioUrlInput = document.getElementById('extend-audio-url');
+    const audioFileInput = document.getElementById('extend-audio-file');
+    let audioData = {};
 
-// Function to handle audio source selection change (for extend/inpaint)
-function handleAudioSourceChange(event) {
-    const formIdPrefix = event.target.id.split('-')[0]; // 'extend' or 'inpaint'
-    const selectedValue = event.target.value;
-    const urlGroup = document.getElementById(`${formIdPrefix}-audio-url-group`);
-    const uploadGroup = document.getElementById(`${formIdPrefix}-audio-upload-group`);
-
-    if (selectedValue === 'url') {
-        urlGroup.style.display = 'block';
-        uploadGroup.style.display = 'none';
-    } else { // 'upload'
-        urlGroup.style.display = 'none';
-        uploadGroup.style.display = 'block';
-    }
-}
-// Function to enable/disable bitrate select based on format
-function handleFormatChange(event) {
-    const formIdPrefix = event.target.id.split('-')[0]; // 'generate', 'extend', 'inpaint'
-    const format = event.target.value;
-    const bitrateSelect = document.getElementById(`${formIdPrefix}-output-bit-rate`);
-    if (format === 'mp3' || format === 'm4a') {
-        bitrateSelect.disabled = false;
-    } else {
-        bitrateSelect.disabled = true;
-        bitrateSelect.value = ''; // Reset bitrate selection
-    }
-}
-
-// Function to download the backend zip
-async function downloadBackendZip() {
-    const button = document.getElementById('download-backend-button');
-    button.textContent = 'Zipping...';
-    button.disabled = true;
-
+    // Handle audio source (URL or Base64)
     try {
-        const zip = new JSZip();
+        if (audioSource === 'url') {
+            if (!audioUrlInput.value) {
+                alert("Please provide an Audio URL."); return;
+            }
+            audioData.audio_url = audioUrlInput.value;
+        } else {
+            if (!audioFileInput.files || audioFileInput.files.length === 0) {
+                alert("Please select an audio file to upload."); return;
+            }
+            // Show loading indicator while reading file
+            extendResponseOutput.textContent = 'Reading audio file...';
+            audioData.audio_base64 = await readFileAsBase64(audioFileInput.files[0]);
+            extendResponseOutput.textContent = 'Audio file read successfully. Sending request...'; // Update status
+        }
+    } catch (error) {
+        displayError(extendResponseOutput, { message: `Error reading file: ${error.message}` });
+        return;
+    }
 
-        // Add app.py
-        const appPyContent = `
-import os
-import json
-import asyncio
-import websockets
+    const payload = {
+        ...audioData, // Add audio_url or audio_base64
+        tags: parseTags(document.getElementById('extend-tags').value),
+        lyrics: document.getElementById('extend-lyrics').value || null,
+        prompt: document.getElementById('extend-prompt').value || null,
+        instrumental: document.getElementById('extend-instrumental').checked,
+        prompt_strength: parseFloat(document.getElementById('extend-prompt-strength').value) || DEFAULT_PROMPT_STRENGTH,
+        seed: parseInt(document.getElementById('extend-seed').value) || null,
+        webhook_url: document.getElementById('extend-webhook-url').value || null,
+        num_songs: parseInt(document.getElementById('extend-num-songs').value) || DEFAULT_NUM_SONGS,
+        output_format: document.getElementById('extend-output-format').value || DEFAULT_OUTPUT_FORMAT,
+        output_bit_rate: parseInt(document.getElementById('extend-output-bit-rate').value) || null,
+        side: document.getElementById('extend-side').value,
+        extend_duration: parseFloat(document.getElementById('extend-duration').value) || null, // API requires float
+        crop_duration: parseFloat(document.getElementById('extend-crop-duration').value) // Defaults to 0.0 if not provided or invalid
+    };
+
+    // Validation for extend_duration
+    if (payload.extend_duration === null) { alert("Please specify the Extend Duration."); return; }
+    if (payload.extend_duration < 0 || payload.extend_duration > 85.0) { alert("Extend Duration must be between 0 and 85.0 seconds."); return; }
+
+    // Remove null/empty optional values
+    Object.keys(payload).forEach(key => {
+        if ((payload[key] === null || payload[key] === '') && !['audio_url', 'audio_base64', 'side', 'extend_duration'].includes(key)) { // Keep required ones
+            if (payload[key] === null) delete payload[key];
+        }
+    });
+    if (!payload.instrumental && !payload.tags?.length && !payload.lyrics && !payload.prompt) { alert("Please provide at least one of: Tags, Lyrics, or Prompt for non-instrumental extension."); return; }
+
+    submitTask('extend', payload, extendResponseOutput);
+});
+
+// Inpaint Form Submission
+inpaintForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+
+    const audioSource = document.getElementById('inpaint-audio-source').value;
+    const audioUrlInput = document.getElementById('inpaint-audio-url');
+    const audioFileInput = document.getElementById('inpaint-audio-file');
+    let audioData = {};
+
+    // Handle audio source (URL or Base64)
+    try {
+        if (audioSource === 'url') {
+            if (!audioUrlInput.value) { alert("Please provide an Audio URL."); return; }
+            audioData.audio_url = audioUrlInput.value;
+        } else {
+            if (!audioFileInput.files || audioFileInput.files.length === 0) { alert("Please select an audio file to upload."); return; }
+            // Show loading indicator while reading file
+            inpaintResponseOutput.textContent = 'Reading audio file...';
+            audioData.audio_base64 = await readFileAsBase64(audioFileInput.files[0]);
+            inpaintResponseOutput.textContent = 'Audio file read successfully. Sending request...'; // Update status
+        }
+    } catch (error) {
+        displayError(inpaintResponseOutput, { message: `Error reading file: ${error.message}` });
+        return;
+    }
+
+    const start = parseFloat(document.getElementById('inpaint-sections-start').value);
+    const end = parseFloat(document.getElementById('inpaint-sections-end').value);
+    const lyrics = document.getElementById('inpaint-lyrics').value;
+
+    if (isNaN(start) || isNaN(end) || start < 0 || end <= start) { alert("Please enter valid start and end times for the section (end must be greater than start)."); return; }
+    if (!lyrics) { alert("Lyrics are required for inpainting."); return; }
+
+    const payload = {
+        ...audioData,
+        tags: parseTags(document.getElementById('inpaint-tags').value),
+        lyrics: lyrics, // Required
+        prompt: document.getElementById('inpaint-prompt').value || null,
+        instrumental: document.getElementById('inpaint-instrumental').checked,
+        prompt_strength: parseFloat(document.getElementById('inpaint-prompt-strength').value) || DEFAULT_PROMPT_STRENGTH,
+        seed: parseInt(document.getElementById('inpaint-seed').value) || null,
+        webhook_url: document.getElementById('inpaint-webhook-url').value || null,
+        num_songs: parseInt(document.getElementById('inpaint-num-songs').value) || DEFAULT_NUM_SONGS,
+        output_format: document.getElementById('inpaint-output-format').value || DEFAULT_OUTPUT_FORMAT,
+        output_bit_rate: parseInt(document.getElementById('inpaint-output-bit-rate').value) || null,
+        sections: [[start, end]], // API expects array of arrays
+        selection_crop: document.getElementById('inpaint-selection-crop').checked
+    };
+
+    // Remove null/empty optional values
+    Object.keys(payload).forEach(key => {
+        if ((payload[key] === null || payload[key] === '') && !['lyrics', 'sections', 'audio_url', 'audio_base64'].includes(key)) { // Keep required
+            if (payload[key] === null) delete payload[key];
+        }
+    });
+
+    submitTask('inpaint', payload, inpaintResponseOutput);
+});
+
+// --- Status Checking Form ---
+// No longer polls, just tells the backend to start sending updates for a task ID
+statusForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const taskId = statusTaskIdInput.value;
+    requestStatusUpdates(taskId);
+});
+
+// --- Download Backend ---
+downloadBackendButton.addEventListener('click', async () => {
+    const zip = new JSZip();
+
+    // Add Python backend file (app.py) - UPDATED FOR SOCKETIO
+    const appPyContent = `
+from flask import Flask, request as flask_request, jsonify
+from flask_socketio import SocketIO, emit, join_room, leave_room, disconnect
+from flask_cors import CORS
 import requests
-import base64
+import os
 import logging
-from dotenv import load_dotenv
+import threading
+import time
+from engineio.payload import Payload
+
+# Increase payload size limit for Engine.IO (Socket.IO's transport layer)
+Payload.max_decode_packets = 500 # Allow larger base64 uploads
+
+app = Flask(__name__)
+CORS(app) # Allow requests from frontend domain for HTTP (download button)
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading', max_http_buffer_size=50 * 1024 * 1024) # Allow all origins for WebSocket, increase buffer size for base64
+
+# Configure logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
 # --- Configuration ---
-load_dotenv() # Load environment variables from .env file
+SONAUTO_API_BASE = "https://api.sonauto.ai/v1"
+# Read poll interval from environment or use default from config.js
+STATUS_POLL_INTERVAL_SECONDS = int(os.environ.get('STATUS_POLL_INTERVAL', 5000)) / 1000.0
 
-PORT = int(os.getenv('PORT', 5000))
-HOST = os.getenv('HOST', '0.0.0.0') # Listen on all interfaces by default
-SONAUTO_API_URL_BASE = "https://api.sonauto.ai/v1/generations"
-STATUS_POLL_INTERVAL = ${CONFIG.STATUS_POLL_INTERVAL / 1000} # Use interval from JS config (converted to seconds)
+# Store active status polling threads: {client_sid: {task_id: thread_object}}
+active_status_polls = {}
+poll_lock = threading.Lock() # To safely modify the active_status_polls dict
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
-logger = logging.getLogger(__name__)
+# --- Helper Function for Sonauto API Calls ---
+def call_sonauto_api(endpoint, method='POST', api_key=None, payload=None, task_id=None):
+    """Makes a call to the Sonauto API."""
+    if not api_key:
+        return {"error": "API key missing"}, 401
 
-# Store active client connections and their subscribed task IDs
-clients = {} # {websocket: task_id or None}
+    headers = {"Authorization": api_key}
+    url = f"{SONAUTO_API_BASE}{endpoint}"
+    if task_id:
+        url = f"{SONAUTO_API_BASE}/generations/{task_id}" # Status check URL
 
-# --- Helper Functions ---
+    try:
+        logging.info(f"Calling Sonauto API: {method} {url}")
+        if method == 'POST':
+            headers["Content-Type"] = "application/json"
+            # logging.debug(f"Payload keys: {list(payload.keys())}") # Log keys, not full payload
+            response = requests.post(url, json=payload, headers=headers)
+        elif method == 'GET':
+            response = requests.get(url, headers=headers)
+        else:
+            return {"error": "Unsupported HTTP method"}, 405
 
-async def send_to_client(websocket, message_type, data):
-    """Safely send a JSON message to a specific client."""
-    if websocket in clients and websocket.open:
-        try:
-            await websocket.send(json.dumps({"type": message_type, **data}))
-        except websockets.exceptions.ConnectionClosed:
-            logger.warning(f"Attempted to send to closed socket {websocket.remote_address}. Removing client.")
-            clients.pop(websocket, None)
-        except Exception as e:
-            logger.error(f"Error sending message to {websocket.remote_address}: {e}")
-        except Exception as e:
-            logger.exception(f"Unexpected error sending message to {websocket.remote_address}: {e}")
+        response.raise_for_status() # Raise HTTPError for bad responses (4xx or 5xx)
+        return response.json(), response.status_code
 
-async def poll_status(websocket, task_id, api_key, original_request_data):
-    """Poll Sonauto API for task status and send updates to the client."""
+    except requests.exceptions.RequestException as e:
+        logging.error(f"Error calling Sonauto API ({url}): {e}")
+        error_detail = "Error connecting to Sonauto API."
+        status_code = 503 # Service Unavailable
+        if e.response is not None:
+            status_code = e.response.status_code
+            try:
+                error_detail = e.response.json().get('detail', error_detail)
+            except ValueError:
+                error_detail = e.response.text
+            # Try to parse FastAPI validation errors specifically
+            if isinstance(error_detail, list):
+                try:
+                    error_detail = "; ".join([f"{d.get('loc', ['unknown'])[1]}: {d.get('msg', 'Validation error')}" for d in error_detail])
+                except Exception:
+                    error_detail = str(error_detail) # Fallback
+        return {"error": "Sonauto API error", "detail": error_detail}, status_code
+
+    except Exception as e:
+        logging.exception(f"Unexpected error during Sonauto API call ({url}).")
+        return {"error": "Internal server error"}, 500
+
+# --- Status Polling Background Task ---
+def poll_status_task(sid, api_key, task_id):
+    """Polls Sonauto status for a task_id and emits updates to the client."""
+    logging.info(f"[SID: {sid}] Starting status polling for task: {task_id}")
     last_status = None
-    final_statuses = {"SUCCESS", "FAILURE"}
-    poll_url = f"{SONAUTO_API_URL_BASE}/{task_id}"
-    headers = {"Authorization": f"Bearer {api_key}"}
-
-    logger.info(f"[{task_id}] Starting status polling for {websocket.remote_address}")
+    consecutive_errors = 0
+    max_errors = 3 # Stop polling after this many consecutive errors
 
     while True:
-        if websocket not in clients or clients[websocket] != task_id:
-             logger.info(f"[{task_id}] Stopping polling because client disconnected or subscribed to a different task.")
-             break # Stop polling if client disconnected or changed subscription
+        # Check if this task should still be polled for this client
+        with poll_lock:
+            if sid not in active_status_polls or task_id not in active_status_polls[sid]:
+                logging.info(f"[SID: {sid}] Stopping polling for task {task_id} (client disconnected or requested stop).")
+                break # Exit the loop if polling was cancelled
 
-        try:
-            async with asyncio.timeout(15): # Timeout for the request itself
-                response = await asyncio.to_thread(requests.get, poll_url, headers=headers)
-                response.raise_for_status() # Raise HTTPError for bad responses (4xx or 5xx)
-                data = response.json()
-                current_status = data.get("status")
-                message = data.get("message", "") # Include message if available
-                song_urls = data.get("song_paths") # Use song_paths key
+            # Check if the thread object itself is marked for stop (another way to signal stop)
+            current_thread = threading.current_thread()
+            if getattr(current_thread, "should_stop", False):
+                logging.info(f"[SID: {sid}] Stopping polling for task {task_id} (thread marked to stop).")
+                break
 
-                logger.debug(f"[{task_id}] Poll response: Status={current_status}, Message={message}")
+        status_data, status_code = call_sonauto_api(None, method='GET', api_key=api_key, task_id=task_id)
 
+        if status_code >= 400:
+            logging.error(f"[SID: {sid}] Error fetching status for task {task_id}: {status_code} - {status_data.get('detail', status_data.get('error', 'Unknown error'))}")
+            consecutive_errors += 1
+            # Emit error to client
+            socketio.emit('api_error', {
+                'message': f"Failed to fetch status for task {task_id}",
+                'detail': status_data,
+                'requestType': 'status',
+                'context': 'status_polling',
+                'taskId': task_id
+            }, to=sid)
+            if consecutive_errors >= max_errors:
+                logging.warning(f"[SID: {sid}] Stopping polling for task {task_id} due to {max_errors} consecutive errors.")
+                break # Stop polling after too many errors
+            time.sleep(STATUS_POLL_INTERVAL_SECONDS * 2) # Wait longer after error
+            continue # Try again after delay
 
-                # Send update only if status changed or it's a final status
-                # Always send SUCCESS/FAILURE to ensure client gets final result + URLs
-                if current_status != last_status or current_status in final_statuses:
-                    logger.info(f"[{task_id}] Status changed to {current_status}. Sending update to {websocket.remote_address}")
-                    update_data = {
-                        "task_id": task_id,
-                        "status": current_status,
-                        "message": message,
-                        "original_request": original_request_data, # Include original request for DB saving
-                        "song_urls": song_urls # Use correct key name
-                    }
-                    await send_to_client(websocket, "status_update", update_data)
-                    last_status = current_status
+        # Reset error count on success
+        consecutive_errors = 0
 
-                    if current_status in final_statuses:
-                        logger.info(f"[{task_id}] Reached final status: {current_status}. Stopping polling.")
-                        # Keep client subscribed but stop polling this task_id for them
-                        if websocket in clients and clients[websocket] == task_id:
-                             pass # Let the client decide if they want to unsubscribe or start a new task
-                        break # Exit the polling loop
+        current_status = status_data.get('status')
+        logging.info(f"[SID: {sid}] Status for task {task_id}: {current_status}")
 
-        except asyncio.TimeoutError:
-             logger.warning(f"[{task_id}] Timeout polling status for task.")
-        except requests.exceptions.RequestException as e:
-            logger.error(f"[{task_id}] Error polling status: {e}")
-            # Maybe send an error update to the client?
-            await send_to_client(websocket, "status_update", {
-                "task_id": task_id,
-                "status": "POLL_ERROR",
-                "message": f"Error polling status: {e}",
-                "original_request": original_request_data,
-                 "song_urls": None
-            })
-            # Decide whether to break or retry after error
-            await asyncio.sleep(STATUS_POLL_INTERVAL * 2) # Longer wait after error
-            # break # Optionally stop polling on error
+        # Emit update only if status changed or first time
+        # if current_status != last_status: # Only send changes? No, send full update each time for simplicity.
+        socketio.emit('status_update', {
+            'taskId': task_id,
+            'statusData': status_data
+        }, to=sid)
+        last_status = current_status
 
-        except Exception as e:
-            logger.exception(f"[{task_id}] Unexpected error during status polling: {e}")
-            # break # Stop polling on unexpected errors
+        # Stop polling if task is finished (SUCCESS or FAILURE)
+        if current_status in ['SUCCESS', 'FAILURE']:
+            logging.info(f"[SID: {sid}] Task {task_id} reached final state: {current_status}. Stopping polling.")
+            break
 
-        await asyncio.sleep(STATUS_POLL_INTERVAL)
+        # Wait before next poll
+        time.sleep(STATUS_POLL_INTERVAL_SECONDS)
+
+    # Clean up after loop finishes or breaks
+    stop_polling_for_task(sid, task_id)
+    logging.info(f"[SID: {sid}] Polling thread finished for task: {task_id}")
 
 
-# --- WebSocket Handler ---
-
-async def handler(websocket, path):
-    """Handles incoming WebSocket connections and messages."""
-    remote_addr = websocket.remote_address
-    logger.info(f"Client connected: {remote_addr}")
-    clients[websocket] = None # Initially not subscribed to any task
-
-    try:
-        async for message in websocket:
-            try:
-                data = json.loads(message)
-                message_type = data.get("type") # Expecting frontend to send type
-                payload = data.get("payload")
-                api_key = data.get("api_key")
-                form_id = data.get("form_id") # Get originating form ID
-
-                logger.info(f"Received message type: {message_type} from {remote_addr}")
-                # logger.debug(f"Payload: {payload}") # Be careful logging sensitive data like api_key
-
-                if not api_key:
-                    await send_to_client(websocket, "error", {"message": "API key is required."})
-                    continue
-
-                headers = {
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json"
-                }
-
-                endpoint_url = None
-                if message_type == "generate":
-                    endpoint_url = SONAUTO_API_URL_BASE
-                elif message_type == "extend":
-                    endpoint_url = f"{SONAUTO_API_URL_BASE}/extend"
-                elif message_type == "inpaint":
-                    endpoint_url = f"{SONAUTO_API_URL_BASE}/inpaint"
-                elif message_type == "subscribe_status":
-                    task_id = data.get("task_id")
-                    if task_id:
-                        logger.info(f"Client {remote_addr} subscribing to task {task_id}")
-                        clients[websocket] = task_id # Update subscription
-                        # Don't start polling here; assume polling might already be running
-                        # or will be started by the generation request itself.
-                        # If only subscribing without generating, maybe start polling?
-                        # For now, rely on generation initiating the poll.
-                        # We could send back a confirmation:
-                        await send_to_client(websocket, "subscription_ack", {"task_id": task_id})
-                    else:
-                         await send_to_client(websocket, "error", {"message": "task_id required for subscription."})
-                    continue # Skip API call for subscription message
-                # Add unsubscribe handling if needed
-                # elif message_type == "unsubscribe_status":
-                #     if clients.get(websocket):
-                #         logger.info(f"Client {remote_addr} unsubscribing from task {clients[websocket]}")
-                #         clients[websocket] = None
-                #     continue
+def stop_polling_for_task(sid, task_id):
+    """Safely remove a task from the polling dictionary."""
+    with poll_lock:
+        if sid in active_status_polls and task_id in active_status_polls[sid]:
+            thread_to_stop = active_status_polls[sid].pop(task_id, None)
+            if not active_status_polls[sid]: # Remove SID entry if no more tasks
+                del active_status_polls[sid]
+            logging.info(f"[SID: {sid}] Removed task {task_id} from active polls.")
+            # Optionally signal the thread to stop if needed (though it should exit naturally)
+            if thread_to_stop:
+                setattr(thread_to_stop, "should_stop", True)
 
 
-                else:
-                    logger.warning(f"Unknown message type received: {message_type}")
-                    await send_to_client(websocket, "error", {"message": f"Unknown message type: {message_type}"})
-                    continue
-
-                if endpoint_url and payload:
-                    try:
-                        # Make the API call asynchronously
-                         logger.info(f"Sending request to Sonauto API: {endpoint_url}")
-                         # logger.debug(f"Payload for Sonauto: {json.dumps(payload)}")
-                         async with asyncio.timeout(30): # Timeout for the API call
-                            response = await asyncio.to_thread(
-                                requests.post, endpoint_url, headers=headers, json=payload
-                            )
-                            response.raise_for_status() # Raise HTTPError for bad responses
-
-                         response_data = response.json()
-                         task_id = response_data.get("task_id")
-                         logger.info(f"Sonauto API response successful: task_id={task_id}")
-
-                         # Send task ID back to client immediately
-                         await send_to_client(websocket, "generation_response", {
-                             "task_id": task_id,
-                             "form_id": form_id # Include form_id for routing response in frontend
-                         })
-
-                         if task_id:
-                            # Update client's subscription and start polling
-                            logger.info(f"Client {remote_addr} automatically subscribed to new task {task_id}")
-                            clients[websocket] = task_id
-                            asyncio.create_task(poll_status(websocket, task_id, api_key, payload)) # Start polling in background
-                         else:
-                             logger.error("No task_id received from Sonauto API.")
-                             await send_to_client(websocket, "generation_response", {
-                                 "error": "No task_id received from Sonauto API.",
-                                 "form_id": form_id
-                            ])
+def stop_all_polling_for_client(sid):
+    """Stop all polling threads for a disconnecting client."""
+    with poll_lock:
+        if sid in active_status_polls:
+            task_ids = list(active_status_polls[sid].keys())
+            logging.info(f"[SID: {sid}] Stopping all ({len(task_ids)}) polling threads for disconnecting client.")
+            for task_id in task_ids:
+                thread_to_stop = active_status_polls[sid].pop(task_id, None)
+                if thread_to_stop:
+                    setattr(thread_to_stop, "should_stop", True) # Signal thread to stop
+            del active_status_polls[sid] # Remove client entry
 
 
-                    except requests.exceptions.HTTPError as e:
-                        error_message = f"Sonauto API Error: {e.response.status_code}"
-                        try:
-                            error_detail = e.response.json() # Try to get more details
-                            error_message += f" - {error_detail}"
-                            logger.error(f"{error_message}", exc_info=False) # Log detail without full stack trace unless debug
-                        except json.JSONDecodeError:
-                             error_message += f" - {e.response.text}" # If response is not JSON
-                             logger.error(f"{error_message}", exc_info=False)
+# --- SocketIO Event Handlers ---
 
-                        await send_to_client(websocket, "generation_response", {"error": error_message, "form_id": form_id})
+@socketio.on('connect')
+def handle_connect():
+    sid = flask_request.sid
+    logging.info(f"Client connected: {sid}")
+    emit('message', {'data': 'Connected to backend proxy!', 'sid': sid}) # Send confirmation
 
-                    except asyncio.TimeoutError:
-                         logger.error(f"Timeout calling Sonauto API endpoint {endpoint_url}")
-                         await send_to_client(websocket, "generation_response", {"error": "Timeout calling Sonauto API.", "form_id": form_id})
+@socketio.on('disconnect')
+def handle_disconnect():
+    sid = flask_request.sid
+    logging.info(f"Client disconnected: {sid}")
+    # Stop any status polling threads associated with this client
+    stop_all_polling_for_client(sid)
 
-                    except Exception as e:
-                        logger.exception(f"Error processing {message_type} request:")
-                        await send_to_client(websocket, "generation_response", {"error": f"Internal server error: {e}", "form_id": form_id})
+@socketio.on('submit_task')
+def handle_submit_task(data):
+    """Handles generate, extend, and inpaint requests."""
+    sid = flask_request.sid
+    logging.info(f"[SID: {sid}] Received 'submit_task' event. Type: {data.get('type')}")
 
-            except json.JSONDecodeError:
-                logger.error(f"Received invalid JSON from {remote_addr}")
-                await send_to_client(websocket, "error", {"message": "Invalid JSON received."})
-            except Exception as e:
-                logger.exception(f"Error handling message from {remote_addr}:")
-                # Attempt to send generic error back to client
-                await send_to_client(websocket, "error", {"message": f"An internal error occurred: {e}"})
+    api_key = data.get('apiKey')
+    payload = data.get('payload')
+    task_type = data.get('type') # 'generate', 'extend', 'inpaint'
 
-    except websockets.exceptions.ConnectionClosedOK:
-        logger.info(f"Client disconnected normally: {remote_addr}")
-    except websockets.exceptions.ConnectionClosedError as e:
-        logger.warning(f"Client connection closed with error: {remote_addr} - {e}")
-    except Exception as e:
-        logger.exception(f"Unexpected error in connection handler for {remote_addr}:")
-    finally:
-        logger.info(f"Removing client: {remote_addr}")
-        clients.pop(websocket, None)
+    if not api_key or not payload or not task_type:
+        logging.warning(f"[SID: {sid}] Invalid 'submit_task' data received.")
+        emit('api_error', {'message': 'Invalid request data.', 'requestType': task_type}, to=sid)
+        return
+
+    # Determine Sonauto endpoint
+    endpoint_map = {
+        'generate': '/generations',
+        'extend': '/generations/extend',
+        'inpaint': '/generations/inpaint'
+    }
+    endpoint = endpoint_map.get(task_type)
+
+    if not endpoint:
+        logging.warning(f"[SID: {sid}] Unknown task type: {task_type}")
+        emit('api_error', {'message': f"Unknown task type: {task_type}", 'requestType': task_type}, to=sid)
+        return
+
+    # Add Bearer prefix if missing
+    if not api_key.startswith('Bearer '):
+        api_key = f'Bearer {api_key}'
+
+    response_data, status_code = call_sonauto_api(endpoint, method='POST', api_key=api_key, payload=payload)
+
+    # Send response back to the specific client
+    if status_code < 400:
+        logging.info(f"[SID: {sid}] Task submission successful for type {task_type}. Task ID: {response_data.get('task_id')}")
+        emit('task_response', {
+            'requestType': task_type,
+            'response': response_data
+        }, to=sid)
+        // Automatically start status polling if task_id received
+        if (response_data.get('task_id')) {
+            handle_get_status({'apiKey': api_key, 'taskId': response_data['task_id']}, sid_override=sid) # Start polling
+        }
+    else:
+        logging.error(f"[SID: {sid}] Task submission failed for type {task_type}. Status: {status_code}, Response: {response_data}")
+        emit('api_error', {
+            'message': f"API call failed for {task_type}",
+            'detail': response_data,
+            'statusCode': status_code,
+            'requestType': task_type
+        }, to=sid)
 
 
-# --- Main Execution ---
+@socketio.on('get_status')
+def handle_get_status(data, sid_override=None):
+    """Handles status check requests and starts polling."""
+    sid = sid_override or flask_request.sid # Use override if called internally
+    task_id = data.get('taskId')
+    api_key = data.get('apiKey')
 
-async def main():
-    logger.info(f"Starting WebSocket server on {HOST}:{PORT}")
-    async with websockets.serve(handler, HOST, PORT):
-        await asyncio.Future() # Run forever
+    logging.info(f"[SID: {sid}] Received 'get_status' request for task: {task_id}")
 
-if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        logger.info("Server stopped by user.")
+    if not api_key or not task_id:
+        logging.warning(f"[SID: {sid}] Invalid 'get_status' data received.")
+        emit('api_error', {'message': 'Invalid status request data (missing key or task ID).', 'requestType': 'status'}, to=sid)
+        return
+
+    # Add Bearer prefix if missing
+    if not api_key.startswith('Bearer '):
+        api_key = f'Bearer {api_key}'
+
+    # Stop any previous polling for the same task *for this client*
+    stop_polling_for_task(sid, task_id)
+
+    # Check if polling is already active for this task/client (shouldn't be due to stop above, but belt-and-suspenders)
+    with poll_lock:
+        if sid in active_status_polls and task_id in active_status_polls.get(sid, {}):
+            logging.info(f"[SID: {sid}] Polling already active for task {task_id}. No action needed.")
+            return # Already polling
+
+    # Start a new polling thread
+    logging.info(f"[SID: {sid}] Initiating new polling thread for task: {task_id}")
+    poll_thread = threading.Thread(target=poll_status_task, args=(sid, api_key, task_id), daemon=True)
+
+    # Store the thread object
+    with poll_lock:
+        if sid not in active_status_polls:
+            active_status_polls[sid] = {}
+        active_status_polls[sid][task_id] = poll_thread
+
+    poll_thread.start()
+    logging.info(f"[SID: {sid}] Polling thread started for task: {task_id}")
+    # Initial status is fetched by the thread itself
+
+
+# --- Simple HTTP Route for Health Check / Info ---
+@app.route('/')
+def index():
+    return jsonify({
+        "message": "Sonauto Backend Proxy Running (WebSocket Ready)",
+        "status_polling_interval_seconds": STATUS_POLL_INTERVAL_SECONDS,
+        "active_clients": len(active_status_polls),
+        "active_polls_total": sum(len(tasks) for tasks in active_status_polls.values())
+    })
+
+if __name__ == '__main__':
+    port = int(os.environ.get('PORT', 5000))
+    logging.info(f"Starting Flask-SocketIO server on host 0.0.0.0, port {port}")
+    # Use socketio.run to handle both HTTP and WebSocket traffic
+    socketio.run(app, host='0.0.0.0', port=port, debug=False, use_reloader=False) # debug=True can cause issues with threads/sockets
+
 `;
-        zip.file("app.py", appPyContent);
+    zip.file("app.py", appPyContent);
 
-        // Add requirements.txt
-        const requirementsContent = `
-websockets>=11.0.0,<13.0.0
-requests>=2.28.0,<3.0.0
-python-dotenv>=0.20.0,<2.0.0
-aiohttp>=3.8.0,<4.0.0 # Added explicitly if needed by websockets or for async requests
-asyncio # Usually built-in, but good practice
+    // Add requirements.txt - UPDATED
+    const requirementsContent = `
+Flask>=2.0
+requests>=2.25
+Flask-Cors>=3.0
+Flask-SocketIO>=5.0 # Added WebSocket library
+python-engineio>=4.0 # Required by Flask-SocketIO
+python-socketio>=5.0 # Required by Flask-SocketIO
+Werkzeug>=2.0 # Often needed with specific Flask/SocketIO versions
 `;
-        zip.file("requirements.txt", requirementsContent);
+    zip.file("requirements.txt", requirementsContent);
 
-         // Add README.md
-        const readmeContent = `
-# Sonauto API WebSocket Backend Proxy
+    // Add a README - UPDATED
+    const readmeContent = `
+# Sonauto API Backend Proxy (WebSocket Enabled)
 
-This Python application acts as a WebSocket proxy between the Sonauto API Showcase frontend and the actual Sonauto API. It handles API key authentication, makes requests to Sonauto, and polls for status updates, relaying them back to the connected frontend client via WebSockets.
+This Python Flask server acts as a proxy between the frontend UI and the official Sonauto API (https://api.sonauto.ai), using WebSockets for real-time communication.
+
+## Features
+
+*   Proxies Generate, Extend, and Inpaint requests to Sonauto.
+*   Uses WebSockets (Socket.IO) for communication with the frontend.
+*   Handles API key authentication passed from the frontend via WebSocket messages.
+*   Receives Task IDs from Sonauto and automatically starts polling the Sonauto status endpoint in the background.
+*   Pushes status updates back to the specific frontend client via WebSockets in real-time.
+*   Handles Base64 audio uploads for Extend/Inpaint via WebSocket messages.
+*   Includes a simple HTTP endpoint \`/\` for health checks.
+*   Provides a downloadable .zip package for easy setup.
 
 ## Setup
 
-1.  **Prerequisites:**
-    *   Python 3.8+
-    *   pip (Python package installer)
-
-2.  **Create a Virtual Environment (Recommended):**
+1.  **Ensure Python is installed:** You need Python 3.7+ installed on your system.
+2.  **Create a virtual environment (recommended):**
     \`\`\`bash
     python -m venv venv
-    # Activate the environment:
-    # On macOS/Linux:
-    source venv/bin/activate
-    # On Windows:
-    .\\venv\\Scripts\\activate
+    source venv/bin/activate  # On Windows use \`venv\\Scripts\\activate\`
     \`\`\`
-
-3.  **Install Dependencies:**
+3.  **Install dependencies:**
     \`\`\`bash
     pip install -r requirements.txt
     \`\`\`
 
-4.  **Environment Variables (Optional but Recommended):**
-    Create a file named \`.env\` in the same directory as \`app.py\` to store configuration:
-    \`\`\`.env
-    # PORT=5000  # Optional: Define the port the server runs on (default: 5000)
-    # HOST=0.0.0.0 # Optional: Define the host interface (default: 0.0.0.0)
-    \`\`\`
-    *   The \`HOST\` \`0.0.0.0\` makes the server accessible from other devices on your network. Use \`127.0.0.1\` to restrict it to only your local machine.
-
 ## Running the Server
-
-Start the WebSocket server:
 
 \`\`\`bash
 python app.py
 \`\`\`
 
-The server will start listening on the configured host and port (e.g., \`ws://127.0.0.1:5000\` or \`ws://0.0.0.0:5000\`).
+By default, the server will run on \`http://0.0.0.0:5000\`. It listens on \`0.0.0.0\` so it can be accessed from other devices on your local network. The server handles both standard HTTP requests (like the root path \`/\`) and WebSocket connections.
 
 ## Frontend Configuration
 
-Ensure the \`WEBSOCKET_URL\` in your frontend's \`config.js\` file matches the address where this backend server is running.
+1.  Make sure the frontend code (HTML/CSS/JS) is served (e.g., using a simple HTTP server, or just opening \`index.html\` might work depending on browser security settings).
+2.  In the \`config.js\` file of the frontend, ensure the \`WEBSOCKET_URL\` points to your running backend server (including the correct protocol \`ws://\` or \`wss://\` if using SSL). The default is usually \`ws://127.0.0.1:5000\`.
+    \`\`\`javascript
+    /* @tweakable WebSocket URL for real-time communication */
+    export const WEBSOCKET_URL = "ws://127.0.0.1:5000"; // Or your server's address
+    \`\`\`
+3.  The \`API_BASE_URL\` in \`config.js\` is now less critical for API calls but might still be used for things like the initial download button or if you add other standard HTTP endpoints later.
+4.  Open the frontend \`index.html\` in your browser. Enter your Sonauto API key in the Authentication section.
+5.  Use the forms to make requests. The requests will be sent via WebSocket to your local Python server, which will then call the Sonauto API using your key and push status updates back.
 
-Example \`config.js\`:
-\`\`\`javascript
-/* @tweakable WebSocket URL for real-time communication with the backend proxy */
-export const WEBSOCKET_URL = "ws://127.0.0.1:5000"; // Or your server's actual address if running elsewhere
-\`\`\`
+## Security Note
 
-## How it Works
-
-1.  The frontend connects to this WebSocket server.
-2.  The frontend sends generation requests (like 'generate', 'extend', 'inpaint') along with the payload and the Sonauto API key over the WebSocket.
-3.  This backend server receives the request, adds the API key to the headers, and forwards the request to the appropriate Sonauto API endpoint.
-4.  Sonauto responds with a \`task_id\`.
-5.  The backend sends the \`task_id\` back to the frontend.
-6.  The backend starts polling the Sonauto \`GET /generations/{task_id}\` endpoint periodically.
-7.  As status updates are received from Sonauto, the backend forwards them to the specific client that initiated the request via WebSocket messages (\`status_update\`).
-8.  Polling stops when a final status ('SUCCESS' or 'FAILURE') is received.
+This proxy server expects the Sonauto API key to be sent with each WebSocket message. While convenient for this example, be aware that the key is still handled by the client-side JavaScript. For higher security applications, consider implementing server-side API key management where the key never leaves the backend.
 `;
-        zip.file("README.md", readmeContent);
+    zip.file("README.md", readmeContent);
 
-
-        // Generate the zip file
+    // Generate the zip file and trigger download
+    try {
+        downloadBackendButton.textContent = "Generating Zip...";
+        downloadBackendButton.disabled = true;
         const content = await zip.generateAsync({ type: "blob" });
-
-        // Save the zip file
-        saveAs(content, "sonauto-websocket-backend.zip");
-
-        button.textContent = 'Download Backend (.zip)';
-        button.disabled = false;
-
+        saveAs(content, "sonauto_backend_proxy_websocket.zip");
     } catch (error) {
-        console.error("Error creating zip file:", error);
-        button.textContent = 'Error Zipping';
-        alert("Failed to create the backend zip file. See console for details.");
-         setTimeout(() => {
-            button.textContent = 'Download Backend (.zip)';
-            button.disabled = false;
-        }, 3000);
+        console.error("Error generating zip file:", error);
+        alert("Failed to generate backend zip file.");
+    } finally {
+        downloadBackendButton.textContent = "Download Backend (.zip)";
+        downloadBackendButton.disabled = false;
     }
+});
+
+// --- Initial Setup ---
+// Activate the first tab by default
+if (tabButtons.length > 0) {
+    tabButtons[0].classList.add('active');
+}
+if (tabContents.length > 0) {
+    tabContents[0].classList.add('active');
 }
 
-
-// --- Event Listeners ---
-document.addEventListener('DOMContentLoaded', () => {
-    // Connect WebSocket on load
-    connectWebSocket();
-
-    // Set default prompt strength from config
-     document.getElementById('generate-prompt-strength').value = CONFIG.DEFAULT_PROMPT_STRENGTH;
-     document.getElementById('extend-prompt-strength').value = CONFIG.DEFAULT_PROMPT_STRENGTH;
-     document.getElementById('inpaint-prompt-strength').value = CONFIG.DEFAULT_PROMPT_STRENGTH;
-
-    // Tab switching
-    const tabsContainer = document.querySelector('.tabs');
-    if (tabsContainer) {
-        tabsContainer.addEventListener('click', handleTabSwitch);
-    } else {
-        console.error("Tabs container '.tabs' not found.");
-    }
-
-    // Form Submissions
-    document.getElementById('generate-form')?.addEventListener('submit', (e) => handleFormSubmit(e, 'generate'));
-    document.getElementById('extend-form')?.addEventListener('submit', (e) => handleFormSubmit(e, 'extend'));
-    document.getElementById('inpaint-form')?.addEventListener('submit', (e) => handleFormSubmit(e, 'inpaint'));
-
-    // Status Subscription
-    document.getElementById('status-form')?.addEventListener('submit', handleStatusSubscription);
-
-    // Audio Source Selection Change
-    document.getElementById('extend-audio-source')?.addEventListener('change', handleAudioSourceChange);
-    document.getElementById('inpaint-audio-source')?.addEventListener('change', handleAudioSourceChange);
-
-    // Output Format Change (for bitrate enabling/disabling)
-    document.getElementById('generate-output-format')?.addEventListener('change', handleFormatChange);
-    document.getElementById('extend-output-format')?.addEventListener('change', handleFormatChange);
-    document.getElementById('inpaint-output-format')?.addEventListener('change', handleFormatChange);
-
-     // Download Backend Button
-    document.getElementById('download-backend-button')?.addEventListener('click', downloadBackendZip);
-
-
-    // Initial gallery load and subscription
-    try {
-        const initialSongs = room.collection(CONFIG.DB_COLLECTION_NAME).getList();
-        renderGallery(initialSongs || []); // Render initially, even if empty list during load
-
-        room.collection(CONFIG.DB_COLLECTION_NAME).subscribe((songs) => {
-            console.log("Received updated song list from database:", songs.length, "items");
-            renderGallery(songs);
-        });
-    } catch (error) {
-         console.error("Error setting up gallery subscription:", error);
-         document.getElementById('gallery-container').innerHTML = '<p>Error loading gallery. Check console.</p>';
-    }
-
-});
+// Initialize WebSocket connection and database on load
+setupWebSocket();
+initDatabase();

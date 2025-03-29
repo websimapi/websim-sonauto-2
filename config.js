@@ -21,5 +21,14 @@ export const DEFAULT_OUTPUT_FORMAT = 'ogg';
 /* @tweakable Polling interval in milliseconds used by the *backend* to check Sonauto task status */
 export const STATUS_POLL_INTERVAL = 5000; // 5 seconds - Note: This now primarily affects the backend polling
 
-/* @tweakable Name of the database collection for storing generated songs */
-export const DB_COLLECTION_NAME = "sonauto_song_v1";
+/* @tweakable Title to display for the gallery section */
+export const GALLERY_TITLE = "Sonauto Generated Music Gallery";
+
+/* @tweakable Max number of songs to display in the gallery */
+export const GALLERY_MAX_DISPLAY = 20;
+
+/* @tweakable Sort gallery by newest first */
+export const GALLERY_SORT_NEWEST_FIRST = true;
+
+/* @tweakable Allow users to like songs in gallery */
+export const GALLERY_ENABLE_LIKES = true;
