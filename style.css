@@ -522,4 +522,23 @@ audio {
     overflow-y: auto;
     font-family: monospace;
     font-size: 0.9em;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.song-details-section {
+    margin-bottom: 20px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #eee;
+}
+
+.song-details-section:last-child {
+    border-bottom: none;
+}
+
+.song-details-section h3 {
+    margin-top: 15px;
+    margin-bottom: 10px;
+    color: #5a4fcf;
+    font-size: 1.2em;
 }

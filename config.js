@@ -104,3 +104,27 @@ export const STORE_PROMPT_DATA = true;
 
 /* @tweakable What prompt data to include in database entries */
 export const PROMPT_DATA_FIELDS = ["tags", "prompt", "lyrics", "instrumental", "prompt_strength", "seed"];
+
+/* @tweakable Show or hide the prompt section in detailed view */
+export const SHOW_PROMPT_SECTION = true;
+
+/* @tweakable Show or hide the tags section in detailed view */
+export const SHOW_TAGS_SECTION = true;
+
+/* @tweakable Show or hide the lyrics section in detailed view */
+export const SHOW_LYRICS_SECTION = true;
+
+/* @tweakable Show or hide generation history in detailed view */
+export const SHOW_STATUS_HISTORY = true;
+
+/* @tweakable Maximum status history entries to display */
+export const MAX_DISPLAYED_STATUS_HISTORY = 15;
+
+/* @tweakable Show or hide prompt data section in detailed view */
+export const SHOW_PROMPT_DATA = true;
+
+/* @tweakable Format the JSON output with indentation */
+export const PROMPT_DATA_INDENT = 2;
+
+/* @tweakable Show or hide the task ID section in detailed view */
+export const SHOW_TASK_ID = true;
