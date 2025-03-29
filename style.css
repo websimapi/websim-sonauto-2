@@ -181,7 +181,7 @@ pre code {
 
 .attribution-link {
     position: fixed;
-    bottom: 15px;
+    top: 15px;
     right: 15px;
     padding: 8px 15px;
     background-color: #5a4fcf;

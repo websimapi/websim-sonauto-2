@@ -90,6 +90,12 @@ export const ATTRIBUTION_PADDING = "8px 15px 8px 40px";
 /* @tweakable Attribution link border radius (in px) */
 export const ATTRIBUTION_BORDER_RADIUS = 4;
 
+/* @tweakable Position from top of screen (in px) */
+export const ATTRIBUTION_TOP_POSITION = 15;
+
+/* @tweakable Position from right of screen (in px) */
+export const ATTRIBUTION_RIGHT_POSITION = 15;
+
 /* @tweakable Attribution link border color */
 export const ATTRIBUTION_BORDER_COLOR = "#df1d48";
 
