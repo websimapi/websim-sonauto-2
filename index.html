@@ -2,13 +2,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sonauto API Showcase</title>
+    <title>Sonauto API Showcase (WebSocket)</title>
     <link rel="stylesheet" href="style.css">
     <script type="importmap">
     {
       "imports": {
         "htmx.org": "https://unpkg.com/htmx.org@1.9.10",
-        "hyperscript.org": "https://unpkg.com/hyperscript.org@0.9.12"
+        "hyperscript.org": "https://unpkg.com/hyperscript.org@0.9.12",
+        "socket.io-client": "https://cdn.socket.io/4.7.5/socket.io.esm.min.js"
       }
     }
     </script>
@@ -16,18 +17,18 @@
 </head>
 <body>
     <div class="container">
-        <h1>Sonauto API Showcase</h1>
-        <p>This webpage provides a frontend UI to interact with the Sonauto API. The backend logic is handled by Python code, which you can download as a .zip file to run locally.</p>
+        <h1>Sonauto API Showcase (WebSocket)</h1>
+        <p>This webpage provides a frontend UI to interact with the Sonauto API via a local WebSocket proxy backend. Download the backend, run it, then use this interface.</p>
 
         <section id="authentication">
             <h2>Authentication</h2>
             <label for="api-key">API Key:</label>
             <input type="password" id="api-key" placeholder="your_api_key_here">
-            <p>All endpoints require an API key passed in the <code>Authorization: Bearer your_api_key_here</code> header.</p>
+            <p>Enter your Sonauto API key. It will be sent securely to your local backend proxy via WebSocket for each request.</p>
         </section>
 
         <section id="generation">
-            <h2>Generation Endpoints</h2>
+            <h2>Generation Endpoints (via WebSocket)</h2>
 
             <div class="tabs">
                 <button class="tab-button active" data-target="generate-tab">Generate</button>
@@ -36,8 +37,8 @@
             </div>
 
             <div id="generate-tab" class="tab-content active">
-                <h3>POST /generations</h3>
-                <p>Generate a new 1 minute 35 second song.</p>
+                <h3>POST /generations (via WebSocket)</h3>
+                <p>Generate a new song. Request sent via WebSocket to your local proxy.</p>
                 <form id="generate-form">
                     <label for="generate-tags">Tags (comma-separated):</label>
                     <input type="text" id="generate-tags" placeholder="rock, energetic">
@@ -57,7 +58,7 @@
                     <label for="generate-seed">Seed (optional):</label>
                     <input type="number" id="generate-seed">
 
-                    <label for="generate-webhook-url">Webhook URL (optional):</label>
+                    <label for="generate-webhook-url">Webhook URL (optional, less needed with WebSocket):</label>
                     <input type="url" id="generate-webhook-url">
 
                     <label for="generate-num-songs">Number of Songs:</label>
@@ -77,89 +78,64 @@
 
                     <label for="generate-output-bit-rate">Output Bit Rate (kbps, for mp3/m4a, optional):</label>
                     <select id="generate-output-bit-rate" disabled>
-                         <option value="">Default</option>
-                         <option value="128">128</option>
-                         <option value="192">192</option>
-                         <option value="256">256</option>
-                         <option value="320">320</option>
+                        <option value="">Default</option>
+                        <option value="128">128</option>
+                        <option value="192">192</option>
+                        <option value="256">256</option>
+                        <option value="320">320</option>
                     </select>
 
                     <button type="submit">Generate Song</button>
                 </form>
                 <div class="code-samples">
-                    <h4>Code Samples</h4>
-                    <pre><code class="language-python">import requests
-
-url = "https://api.sonauto.ai/v1/generations"
-headers = {
-    "Authorization": "Bearer your_api_key_here",
-    "Content-Type": "application/json"
-}
-payload = {
-    # Payload based on form inputs
-}
-
-response = requests.post(url, json=payload, headers=headers)
-print(response.json())</code></pre>
-                    <pre><code class="language-bash">curl -X POST https://api.sonauto.ai/v1/generations \
--H "Authorization: Bearer your_api_key_here" \
--H "Content-Type: application/json" \
--d '{
-  # Payload based on form inputs
-}'</code></pre>
+                    <h4>Backend API Call Reference (Python/cURL)</h4>
+                    <pre><code class="language-python"># Backend proxy makes this call:
+# requests.post("https://api.sonauto.ai/v1/generations", ...)</code></pre>
+                    <pre><code class="language-bash"># Backend proxy makes this call:
+# curl -X POST https://api.sonauto.ai/v1/generations ...</code></pre>
                 </div>
                 <div class="response-output" id="generate-response">
-                    <h4>Response:</h4>
+                    <h4>Response / Status:</h4>
                     <pre><code>{}</code></pre>
                 </div>
             </div>
 
             <div id="extend-tab" class="tab-content">
-                <h3>POST /generations/extend</h3>
-                <p>Extend an existing song.</p>
+                <h3>POST /generations/extend (via WebSocket)</h3>
+                <p>Extend an existing song. Audio files are sent as Base64 via WebSocket if uploaded.</p>
                 <form id="extend-form">
-                     <label for="extend-audio-source">Audio Source:</label>
+                    <label for="extend-audio-source">Audio Source:</label>
                     <select id="extend-audio-source">
                         <option value="url">URL</option>
                         <option value="upload">Upload File</option>
                     </select>
-
                     <div id="extend-audio-url-group">
                         <label for="extend-audio-url">Audio URL:</label>
                         <input type="url" id="extend-audio-url" placeholder="https://cdn.sonauto.ai/...">
                     </div>
-                     <div id="extend-audio-upload-group" style="display: none;">
+                    <div id="extend-audio-upload-group" style="display: none;">
                         <label for="extend-audio-file">Audio File:</label>
                         <input type="file" id="extend-audio-file" accept="audio/*">
                     </div>
-
                     <label for="extend-tags">Tags (comma-separated):</label>
                     <input type="text" id="extend-tags" placeholder="rock, energetic">
-
                     <label for="extend-lyrics">Lyrics:</label>
                     <textarea id="extend-lyrics" placeholder="Verse 2...\nChorus..."></textarea>
-
                     <label for="extend-prompt">Prompt:</label>
                     <input type="text" id="extend-prompt" placeholder="Write another verse for my song">
-
                     <label for="extend-instrumental">Instrumental:</label>
                     <input type="checkbox" id="extend-instrumental">
-
                     <label for="extend-prompt-strength">Prompt Strength:</label>
                     <input type="number" id="extend-prompt-strength" value="2.3" step="0.1">
-
                     <label for="extend-seed">Seed (optional):</label>
                     <input type="number" id="extend-seed">
-
-                    <label for="extend-webhook-url">Webhook URL (optional):</label>
+                    <label for="extend-webhook-url">Webhook URL (optional, less needed with WebSocket):</label>
                     <input type="url" id="extend-webhook-url">
-
                     <label for="extend-num-songs">Number of Songs:</label>
                     <select id="extend-num-songs">
                         <option value="1">1 (100 credits)</option>
                         <option value="2">2 (150 credits)</option>
                     </select>
-
                     <label for="extend-output-format">Output Format:</label>
                     <select id="extend-output-format">
                         <option value="ogg">ogg (opus)</option>
@@ -168,130 +144,74 @@ print(response.json())</code></pre>
                         <option value="wav">wav</option>
                         <option value="m4a">m4a (aac)</option>
                     </select>
-
                     <label for="extend-output-bit-rate">Output Bit Rate (kbps, for mp3/m4a, optional):</label>
-                     <select id="extend-output-bit-rate" disabled>
-                         <option value="">Default</option>
-                         <option value="128">128</option>
-                         <option value="192">192</option>
-                         <option value="256">256</option>
-                         <option value="320">320</option>
-                     </select>
-
+                    <select id="extend-output-bit-rate" disabled>
+                        <option value="">Default</option>
+                        <option value="128">128</option>
+                        <option value="192">192</option>
+                        <option value="256">256</option>
+                        <option value="320">320</option>
+                    </select>
                     <label for="extend-side">Extend Side:</label>
                     <select id="extend-side">
                         <option value="right">Right (end)</option>
                         <option value="left">Left (start)</option>
                     </select>
-
                     <label for="extend-duration">Extend Duration (seconds, 0-85.0):</label>
                     <input type="number" id="extend-duration" step="0.1" min="0" max="85.0" placeholder="45.0">
-
                     <label for="extend-crop-duration">Crop Duration (seconds, default: 0.0):</label>
                     <input type="number" id="extend-crop-duration" step="0.1" min="0" value="0.0">
-
                     <button type="submit">Extend Song</button>
                 </form>
-                 <div class="code-samples">
-                    <h4>Code Samples</h4>
-                    <pre><code class="language-python">import requests
-import base64 # if uploading
-
-url = "https://api.sonauto.ai/v1/generations/extend"
-headers = {
-    "Authorization": "Bearer your_api_key_here",
-    "Content-Type": "application/json"
-}
-
-# If using URL:
-payload = {
-    "audio_url": "...", # From form
-    # Other payload based on form inputs
-}
-
-# If uploading file:
-# with open("audio_file.mp3", "rb") as f:
-#     file_bytes = f.read()
-# encoded_bytes = base64.b64encode(file_bytes).decode('utf-8')
-# payload = {
-#    "audio_base64": encoded_bytes,
-#    # Other payload based on form inputs
-# }
-
-
-response = requests.post(url, json=payload, headers=headers)
-print(response.json())</code></pre>
-                     <pre><code class="language-bash"># Using URL
-curl -X POST https://api.sonauto.ai/v1/generations/extend \
--H "Authorization: Bearer your_api_key_here" \
--H "Content-Type: application/json" \
--d '{
-  "audio_url": "...",
-  # Other payload based on form inputs
-}'
-
-# Using file upload (prepare base64 data first)
-# encoded_bytes=$(base64 audio_file.mp3)
-# curl -X POST https://api.sonauto.ai/v1/generations/extend \
-# -H "Authorization: Bearer your_api_key_here" \
-# -H "Content-Type: application/json" \
-# -d '{
-#   "audio_base64": "'"$encoded_bytes"'",
-#   # Other payload based on form inputs
-# }'</code></pre>
+                <div class="code-samples">
+                    <h4>Backend API Call Reference (Python/cURL)</h4>
+                    <pre><code class="language-python"># Backend proxy makes this call:
+# requests.post("https://api.sonauto.ai/v1/generations/extend", ...)</code></pre>
+                    <pre><code class="language-bash"># Backend proxy makes this call:
+# curl -X POST https://api.sonauto.ai/v1/generations/extend ...</code></pre>
                 </div>
-                 <div class="response-output" id="extend-response">
-                     <h4>Response:</h4>
-                     <pre><code>{}</code></pre>
-                 </div>
+                <div class="response-output" id="extend-response">
+                    <h4>Response / Status:</h4>
+                    <pre><code>{}</code></pre>
+                </div>
             </div>
 
             <div id="inpaint-tab" class="tab-content">
-                <h3>POST /generations/inpaint</h3>
-                <p>Replace sections of an existing audio.</p>
+                <h3>POST /generations/inpaint (via WebSocket)</h3>
+                <p>Replace sections of an existing audio. Audio files sent via WebSocket if uploaded.</p>
                 <form id="inpaint-form">
-                     <label for="inpaint-audio-source">Audio Source:</label>
+                    <label for="inpaint-audio-source">Audio Source:</label>
                     <select id="inpaint-audio-source">
                         <option value="url">URL</option>
                         <option value="upload">Upload File</option>
                     </select>
-
                     <div id="inpaint-audio-url-group">
                         <label for="inpaint-audio-url">Audio URL:</label>
                         <input type="url" id="inpaint-audio-url" placeholder="https://cdn.sonauto.ai/...">
                     </div>
-                     <div id="inpaint-audio-upload-group" style="display: none;">
+                    <div id="inpaint-audio-upload-group" style="display: none;">
                         <label for="inpaint-audio-file">Audio File:</label>
                         <input type="file" id="inpaint-audio-file" accept="audio/*">
                     </div>
-
                     <label for="inpaint-tags">Tags (comma-separated):</label>
                     <input type="text" id="inpaint-tags" placeholder="rock, energetic">
-
                     <label for="inpaint-lyrics">Lyrics (required for inpainting):</label>
                     <textarea id="inpaint-lyrics" placeholder="New lyrics for the sections" required></textarea>
-
                     <label for="inpaint-prompt">Prompt:</label>
                     <input type="text" id="inpaint-prompt" placeholder="Replace the guitar solo">
-
                     <label for="inpaint-instrumental">Instrumental:</label>
                     <input type="checkbox" id="inpaint-instrumental">
-
                     <label for="inpaint-prompt-strength">Prompt Strength:</label>
                     <input type="number" id="inpaint-prompt-strength" value="2.3" step="0.1">
-
                     <label for="inpaint-seed">Seed (optional):</label>
                     <input type="number" id="inpaint-seed">
-
-                    <label for="inpaint-webhook-url">Webhook URL (optional):</label>
+                    <label for="inpaint-webhook-url">Webhook URL (optional, less needed with WebSocket):</label>
                     <input type="url" id="inpaint-webhook-url">
-
                     <label for="inpaint-num-songs">Number of Songs:</label>
                     <select id="inpaint-num-songs">
                         <option value="1">1 (100 credits)</option>
                         <option value="2">2 (150 credits)</option>
                     </select>
-
                     <label for="inpaint-output-format">Output Format:</label>
                     <select id="inpaint-output-format">
                         <option value="ogg">ogg (opus)</option>
@@ -300,118 +220,67 @@ curl -X POST https://api.sonauto.ai/v1/generations/extend \
                         <option value="wav">wav</option>
                         <option value="m4a">m4a (aac)</option>
                     </select>
-
                     <label for="inpaint-output-bit-rate">Output Bit Rate (kbps, for mp3/m4a, optional):</label>
                     <select id="inpaint-output-bit-rate" disabled>
-                         <option value="">Default</option>
-                         <option value="128">128</option>
-                         <option value="192">192</option>
-                         <option value="256">256</option>
-                         <option value="320">320</option>
+                        <option value="">Default</option>
+                        <option value="128">128</option>
+                        <option value="192">192</option>
+                        <option value="256">256</option>
+                        <option value="320">320</option>
                     </select>
-
                     <label for="inpaint-sections-start">Section Start (seconds):</label>
                     <input type="number" id="inpaint-sections-start" step="0.1" min="0" placeholder="0.0" required>
-
                     <label for="inpaint-sections-end">Section End (seconds):</label>
                     <input type="number" id="inpaint-sections-end" step="0.1" min="0" placeholder="30.0" required>
-
                     <label for="inpaint-selection-crop">Crop to Selection:</label>
                     <input type="checkbox" id="inpaint-selection-crop">
-
                     <button type="submit">Inpaint Section</button>
                 </form>
                 <div class="code-samples">
-                     <h4>Code Samples</h4>
-                    <pre><code class="language-python">import requests
-import base64 # if uploading
-
-url = "https://api.sonauto.ai/v1/generations/inpaint"
-headers = {
-    "Authorization": "Bearer your_api_key_here",
-    "Content-Type": "application/json"
-}
-
-# If using URL:
-payload = {
-    "audio_url": "...", # From form
-    "sections": [[start_time, end_time]], # From form
-    "lyrics": "...", # From form
-    # Other payload based on form inputs
-}
-
-# If uploading file:
-# with open("audio_file.mp3", "rb") as f:
-#     file_bytes = f.read()
-# encoded_bytes = base64.b64encode(file_bytes).decode('utf-8')
-# payload = {
-#    "audio_base64": encoded_bytes,
-#    "sections": [[start_time, end_time]], # From form
-#    "lyrics": "...", # From form
-#    # Other payload based on form inputs
-# }
-
-response = requests.post(url, json=payload, headers=headers)
-print(response.json())</code></pre>
-                     <pre><code class="language-bash"># Using URL
-curl -X POST https://api.sonauto.ai/v1/generations/inpaint \
--H "Authorization: Bearer your_api_key_here" \
--H "Content-Type": "application/json" \
--d '{
-  "audio_url": "...",
-  "sections": [[start_time, end_time]],
-  "lyrics": "...",
-  # Other payload based on form inputs
-}'
-
-# Using file upload (prepare base64 data first)
-# encoded_bytes=$(base64 audio_file.mp3)
-# curl -X POST https://api.sonauto.ai/v1/generations/inpaint \
-# -H "Authorization: Bearer your_api_key_here" \
-# -H "Content-Type": "application/json" \
-# -d '{
-#   "audio_base64": "'"$encoded_bytes"'",
-#   "sections": [[start_time, end_time]],
-#   "lyrics": "...",
-#   # Other payload based on form inputs
-# }'</code></pre>
+                    <h4>Backend API Call Reference (Python/cURL)</h4>
+                    <pre><code class="language-python"># Backend proxy makes this call:
+# requests.post("https://api.sonauto.ai/v1/generations/inpaint", ...)</code></pre>
+                    <pre><code class="language-bash"># Backend proxy makes this call:
+# curl -X POST https://api.sonauto.ai/v1/generations/inpaint ...</code></pre>
                 </div>
-                 <div class="response-output" id="inpaint-response">
-                     <h4>Response:</h4>
-                     <pre><code>{}</code></pre>
-                 </div>
+                <div class="response-output" id="inpaint-response">
+                    <h4>Response / Status:</h4>
+                    <pre><code>{}</code></pre>
+                </div>
             </div>
         </section>
 
-         <section id="status">
-             <h2>Get Generation Status</h2>
-             <p>Check the status of a generation task using its task ID.</p>
-             <form id="status-form">
-                 <label for="status-task-id">Task ID:</label>
-                 <input type="text" id="status-task-id" required placeholder="task_id_from_response">
-                 <button type="submit">Check Status</button>
-             </form>
-             <div class="response-output" id="status-response">
-                 <h4>Status:</h4>
-                 <pre><code>{}</code></pre>
-                 <div id="status-updates"></div>
-                 <div id="song-links"></div>
-             </div>
-         </section>
+        <section id="status">
+            <h2>Get Generation Status (Updates via WebSocket)</h2>
+            <p>Enter a Task ID to receive real-time status updates from the backend via WebSocket.</p>
+            <form id="status-form">
+                <label for="status-task-id">Task ID:</label>
+                <input type="text" id="status-task-id" required placeholder="task_id_from_response">
+                <button type="submit">Subscribe to Status Updates</button>
+            </form>
+            <div class="response-output" id="status-response">
+                <h4>Latest Status Data:</h4>
+                <pre><code>{}</code></pre>
+                <h4>Status History:</h4>
+                <div id="status-updates"></div>
+                <div id="song-links"></div>
+            </div>
+        </section>
 
         <section id="download-backend">
-            <h2>Download Backend</h2>
-            <p>Download the Python backend code as a .zip file to run it locally. You'll need Python installed.</p>
+            <h2>Download Backend Proxy (WebSocket Enabled)</h2>
+            <p>Download the Python WebSocket backend code as a .zip file. You'll need Python and pip.</p>
             <button id="download-backend-button">Download Backend (.zip)</button>
             <div class="instructions">
                 <h4>Instructions:</h4>
                 <ol>
                     <li>Download and unzip the backend code.</li>
                     <li>Open a terminal or command prompt in the unzipped folder.</li>
+                    <li>Create & activate virtual env: <code>python -m venv venv && source venv/bin/activate</code> (or <code>venv\Scripts\activate</code> on Windows)</li>
                     <li>Install dependencies: <code>pip install -r requirements.txt</code></li>
                     <li>Run the backend server: <code>python app.py</code></li>
-                    <li>The backend will run locally (usually at <code>http://127.0.0.1:5000</code>). Update the <code>API_BASE_URL</code> in <code>config.js</code> in the frontend code if needed.</li>
-                    <li>Use this webpage to interact with your local backend.</li>
+                    <li>The backend will run locally (usually at <code>ws://127.0.0.1:5000</code>). Ensure <code>WEBSOCKET_URL</code> in <code>config.js</code> matches.</li>
+                    <li>Use this webpage (served from local files or http server) to interact with your local backend.</li>
                 </ol>
             </div>
         </section>

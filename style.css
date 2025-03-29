@@ -87,7 +87,6 @@ button {
     margin-top: 10px; /* Add some space above buttons */
 }
 
-
 button:hover {
     background-color: #413a9a;
 }
@@ -113,7 +112,6 @@ pre code {
     padding: 0;
     color: inherit; /* Inherit color from pre */
 }
-
 
 .tabs {
     margin-bottom: 20px;
@@ -170,7 +168,6 @@ pre code {
      background-color: transparent;
 }
 
-
 .code-samples {
     margin-top: 25px;
     border-top: 1px dashed #ccc;
@@ -182,11 +179,12 @@ pre code {
      color: #333;
 }
 
-
 #status-updates p {
     margin: 5px 0;
     padding: 8px;
     border-radius: 4px;
+    word-wrap: break-word; /* Prevent long statuses from overflowing */
+    transition: background-color 0.3s ease; /* Smooth transitions for status changes */
 }
 #status-updates .status-RECEIVED { background-color: #e0e0e0; }
 #status-updates .status-PROMPT { background-color: #fff3cd; }
@@ -205,8 +203,8 @@ pre code {
 #status-updates .status-TRANSCRIBE_STAGE_3,
 #status-updates .status-TRANSCRIBE_DONE {
     background-color: #fdfdfe; /* Lighter grey for transcribe steps */
+    border: 1px solid #eee; /* Add subtle border to transcribe steps */
 }
-
 
 @keyframes pulse {
     0% { opacity: 1; }
@@ -245,4 +243,3 @@ pre code {
 #download-backend .instructions ol {
     padding-left: 20px;
 }
-

@@ -2,9 +2,11 @@
  * Configuration settings for the Sonauto API Showcase frontend.
  */
 
-/* @tweakable Base URL for the Sonauto API or the local proxy backend */
-export const API_BASE_URL = "https://api.sonauto.ai/v1"; // Default to official API
-// export const API_BASE_URL = "http://127.0.0.1:5000"; // Example for local proxy
+/* @tweakable Base URL for the backend API proxy (HTTP for initial setup/download, potentially WebSocket URL if different) */
+export const API_BASE_URL = "http://127.0.0.1:5000"; // Default to local proxy HTTP URL
+
+/* @tweakable WebSocket URL for real-time communication with the backend proxy */
+export const WEBSOCKET_URL = "ws://127.0.0.1:5000"; // Default to local proxy WebSocket URL
 
 /* @tweakable Default value for prompt_strength parameter */
 export const DEFAULT_PROMPT_STRENGTH = 2.3;
@@ -16,6 +18,5 @@ export const DEFAULT_NUM_SONGS = 1;
 /* @tweakable Default output audio format */
 export const DEFAULT_OUTPUT_FORMAT = 'ogg';
 
-/* @tweakable Polling interval in milliseconds for checking task status */
-export const STATUS_POLL_INTERVAL = 5000; // 5 seconds
-
+/* @tweakable Polling interval in milliseconds used by the *backend* to check Sonauto task status */
+export const STATUS_POLL_INTERVAL = 5000; // 5 seconds - Note: This now primarily affects the backend polling

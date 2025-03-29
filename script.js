@@ -1,4 +1,8 @@
-import { API_BASE_URL, DEFAULT_PROMPT_STRENGTH } from './config.js';
+import { API_BASE_URL, DEFAULT_PROMPT_STRENGTH, WEBSOCKET_URL, STATUS_POLL_INTERVAL, DEFAULT_NUM_SONGS, DEFAULT_OUTPUT_FORMAT } from './config.js';
+import { io } from "socket.io-client";
+
+// --- Socket.IO Connection ---
+let socket; // Declare socket variable
 
 // --- DOM Elements ---
 const apiKeyInput = document.getElementById('api-key');
@@ -24,8 +28,10 @@ const statusForm = document.getElementById('status-form');
 const statusResponseOutput = document.getElementById('status-response').querySelector('code');
 const statusUpdatesDiv = document.getElementById('status-updates');
 const songLinksDiv = document.getElementById('song-links');
+const statusTaskIdInput = document.getElementById('status-task-id'); // Get the input field
 
 const downloadBackendButton = document.getElementById('download-backend-button');
+
 
 // --- Helper Functions ---
 
@@ -37,22 +43,11 @@ function displayResponse(outputElement, data) {
     outputElement.textContent = JSON.stringify(data, null, 2);
 }
 
-function displayError(outputElement, error) {
-    console.error("API Error:", error);
-    const message = error.message || 'An unknown error occurred.';
-    let responseText = '{}';
-    if (error instanceof Response && error.body) {
-        // Try to read response body for more details if available
-        error.text().then(text => {
-             outputElement.textContent = `Error: ${message}\n\nResponse Body:\n${text || '(empty)'}`;
-        }).catch(() => {
-             outputElement.textContent = `Error: ${message}\n(Could not read error response body)`;
-        });
-    } else {
-         outputElement.textContent = `Error: ${message}`;
-    }
-
-
+function displayError(outputElement, errorData) {
+    console.error("API/Socket Error:", errorData);
+    const message = errorData.message || errorData.error || 'An unknown error occurred.';
+    const detail = errorData.detail ? `\nDetail: ${JSON.stringify(errorData.detail)}` : '';
+    outputElement.textContent = `Error: ${message}${detail}`;
 }
 
 function parseTags(tagsString) {
@@ -63,7 +58,6 @@ async function readFileAsBase64(file) {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => {
-            // result includes 'data:audio/...;base64,' prefix, remove it
             const base64String = reader.result.split(',')[1];
             resolve(base64String);
         };
@@ -72,67 +66,142 @@ async function readFileAsBase64(file) {
     });
 }
 
-// --- API Call Function ---
-async function makeApiCall(endpoint, payload, outputElement) {
+// --- WebSocket Setup and Event Handling ---
+
+function setupWebSocket() {
+    // Disconnect previous socket if exists
+    if (socket && socket.connected) {
+        socket.disconnect();
+    }
+
+    console.log(`Attempting to connect to WebSocket at ${WEBSOCKET_URL}...`);
+    // Explicitly allow transports, starting with websocket
+    socket = io(WEBSOCKET_URL, {
+        transports: ['websocket', 'polling'] // Try WebSocket first, fallback to polling
+    });
+
+    socket.on('connect', () => {
+        console.log('WebSocket connected successfully. ID:', socket.id);
+        // Maybe update UI to show connected status
+    });
+
+    socket.on('disconnect', (reason) => {
+        console.log('WebSocket disconnected:', reason);
+        // Maybe update UI to show disconnected status
+        // Optionally attempt reconnection or notify user
+    });
+
+    socket.on('connect_error', (error) => {
+        console.error('WebSocket connection error:', error);
+        displayError(generateResponseOutput, { message: `WebSocket connection failed: ${error.message}. Ensure the backend proxy is running and accessible at ${WEBSOCKET_URL}. Check browser console for details.`});
+        // Display error prominently, maybe disable forms
+    });
+
+    // --- Generic Response/Error Handling ---
+    socket.on('task_response', (data) => {
+        console.log('Received task_response:', data);
+        let outputElement;
+        switch (data.requestType) {
+            case 'generate': outputElement = generateResponseOutput; break;
+            case 'extend': outputElement = extendResponseOutput; break;
+            case 'inpaint': outputElement = inpaintResponseOutput; break;
+            default: console.warn("Unknown task type in response:", data.requestType); return;
+        }
+        displayResponse(outputElement, data.response);
+        // If a task_id is returned, populate status form and potentially trigger status check
+        if (data.response && data.response.task_id) {
+            statusTaskIdInput.value = data.response.task_id;
+            // Automatically request status updates for this new task
+            requestStatusUpdates(data.response.task_id);
+        }
+    });
+
+    socket.on('status_update', (data) => {
+        console.log('Received status_update:', data);
+        // Only update if the status tab is active or if the task ID matches the one being viewed
+        const currentTaskIdInForm = statusTaskIdInput.value;
+        if (data.taskId === currentTaskIdInForm) {
+            displayResponse(statusResponseOutput, data.statusData); // Display full status object
+            updateStatusDisplay(data.statusData); // Update the history/links part
+        } else {
+            console.log(`Status update for ${data.taskId} ignored, currently viewing ${currentTaskIdInForm}`);
+        }
+    });
+
+
+    socket.on('api_error', (errorData) => {
+        console.error('Received API Error:', errorData);
+        let outputElement;
+        // Attempt to determine which request caused the error, fallback to a general area
+        // Note: This relies on the backend sending back the original request type.
+        switch (errorData.requestType) {
+            case 'generate': outputElement = generateResponseOutput; break;
+            case 'extend': outputElement = extendResponseOutput; break;
+            case 'inpaint': outputElement = inpaintResponseOutput; break;
+            case 'status': outputElement = statusResponseOutput; break;
+            default:
+                console.warn("API error for unknown request type:", errorData.requestType, "Displaying in generate tab.");
+                outputElement = generateResponseOutput; // Default display area
+        }
+        if (errorData.context === 'status_polling') {
+            outputElement = statusResponseOutput; // Errors during status polling go to the status tab
+            statusUpdatesDiv.innerHTML = '<p style="color: red;">Error fetching status updates.</p>';
+        }
+
+        displayError(outputElement, errorData); // Use the centralized error display
+    });
+}
+
+// --- Function to Send Requests via WebSocket ---
+function submitTask(type, payload, outputElement) {
     const apiKey = getApiKey();
     if (!apiKey) {
         alert("Please enter your API Key.");
         return;
     }
-
-    outputElement.textContent = 'Loading...'; // Indicate loading
-
-    try {
-        const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${apiKey}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(payload)
-        });
-
-        const responseData = await response.json();
-
-        if (!response.ok) {
-            // Throw an error object that includes the response for better debugging
-            const error = new Error(`HTTP error! status: ${response.status}`);
-            error.response = response; // Attach response
-            error.responseData = responseData; // Attach parsed JSON data if available
-             // Try to extract a specific error message from common API response structures
-             let detail = responseData.detail;
-             if (typeof detail === 'object' && detail !== null) {
-                 // Handle cases like FastAPI validation errors
-                 if (Array.isArray(detail)) {
-                     error.message = detail.map(d => `${d.loc ? d.loc.join('.') + ': ' : ''}${d.msg}`).join('; ');
-                 } else if (detail.message) {
-                     error.message = detail.message;
-                 }
-             } else if (typeof detail === 'string') {
-                 error.message = detail;
-             }
-
-            throw error;
-        }
-
-        displayResponse(outputElement, responseData);
-
-        // If a task_id is returned, automatically populate the status form
-        if (responseData.task_id) {
-            document.getElementById('status-task-id').value = responseData.task_id;
-            // Optionally, trigger status check immediately
-            // fetchStatus(responseData.task_id);
-        }
-
-    } catch (error) {
-        // Handle fetch errors (network issues) and API errors thrown above
-        let errorMessage = error.message || 'An unknown error occurred.';
-        if(error.responseData && error.responseData.detail) {
-             // Use the detailed message if available
-             errorMessage = typeof error.responseData.detail === 'string' ? error.responseData.detail : JSON.stringify(error.responseData.detail);
-        }
-        displayError(outputElement, `API Call Failed: ${errorMessage}`);
+    if (!socket || !socket.connected) {
+        alert("WebSocket is not connected. Please ensure the backend is running and refresh the page.");
+        // Optionally try to reconnect here: setupWebSocket();
+        return;
     }
+
+    outputElement.textContent = 'Sending request via WebSocket...';
+    console.log(`Emitting '${type}_task':`, { apiKey: "key_hidden", payload }); // Avoid logging key
+
+    // Send the request type, API key, and payload
+    socket.emit('submit_task', {
+        type: type,
+        apiKey: apiKey, // Send the key here
+        payload: payload
+    });
+}
+
+// --- Function to Request Status Updates ---
+function requestStatusUpdates(taskId) {
+    const apiKey = getApiKey();
+    if (!apiKey) {
+        alert("Please enter your API Key to check status.");
+        return;
+    }
+    if (!taskId) {
+        alert("Please enter a Task ID to check status.");
+        return;
+    }
+    if (!socket || !socket.connected) {
+        alert("WebSocket is not connected. Please ensure the backend is running and refresh the page.");
+        return;
+    }
+
+    // Clear previous results when requesting a new task's status
+    statusResponseOutput.textContent = 'Requesting status updates...';
+    statusUpdatesDiv.innerHTML = '';
+    songLinksDiv.innerHTML = '';
+
+    console.log(`Emitting 'get_status':`, { taskId });
+    socket.emit('get_status', {
+        apiKey: apiKey, // Send key for authentication
+        taskId: taskId
+    });
 }
 
 
@@ -159,7 +228,7 @@ function handleOutputFormatChange(formatSelectId, bitRateSelectId) {
     const formatSelect = document.getElementById(formatSelectId);
     const bitRateSelect = document.getElementById(bitRateSelectId);
     if (formatSelect && bitRateSelect) {
-         formatSelect.addEventListener('change', () => {
+        formatSelect.addEventListener('change', () => {
             const selectedFormat = formatSelect.value;
             bitRateSelect.disabled = !(selectedFormat === 'mp3' || selectedFormat === 'm4a');
             if (bitRateSelect.disabled) {
@@ -169,12 +238,11 @@ function handleOutputFormatChange(formatSelectId, bitRateSelectId) {
         // Initial check
         const initialFormat = formatSelect.value;
         bitRateSelect.disabled = !(initialFormat === 'mp3' || initialFormat === 'm4a');
-         if (bitRateSelect.disabled) {
-                bitRateSelect.value = ''; // Reset bit rate if disabled
-         }
+        if (bitRateSelect.disabled) {
+            bitRateSelect.value = ''; // Reset bit rate if disabled
+        }
     }
 }
-
 handleOutputFormatChange('generate-output-format', 'generate-output-bit-rate');
 handleOutputFormatChange('extend-output-format', 'extend-output-bit-rate');
 handleOutputFormatChange('inpaint-output-format', 'inpaint-output-bit-rate');
@@ -206,7 +274,6 @@ function handleAudioSourceChange(sourceSelectId, urlGroupId, uploadGroupId) {
         }
     }
 }
-
 handleAudioSourceChange('extend-audio-source', 'extend-audio-url-group', 'extend-audio-upload-group');
 handleAudioSourceChange('inpaint-audio-source', 'inpaint-audio-url-group', 'inpaint-audio-upload-group');
 
@@ -222,30 +289,28 @@ generateForm.addEventListener('submit', async (e) => {
         prompt_strength: parseFloat(document.getElementById('generate-prompt-strength').value) || DEFAULT_PROMPT_STRENGTH,
         seed: parseInt(document.getElementById('generate-seed').value) || null,
         webhook_url: document.getElementById('generate-webhook-url').value || null,
-        num_songs: parseInt(document.getElementById('generate-num-songs').value) || 1,
-        output_format: document.getElementById('generate-output-format').value || 'ogg',
+        num_songs: parseInt(document.getElementById('generate-num-songs').value) || DEFAULT_NUM_SONGS,
+        output_format: document.getElementById('generate-output-format').value || DEFAULT_OUTPUT_FORMAT,
         output_bit_rate: parseInt(document.getElementById('generate-output-bit-rate').value) || null
     };
 
     // Remove null/empty values unless required or default
     Object.keys(payload).forEach(key => {
         if (payload[key] === null || payload[key] === '') {
-            // Keep required or specific keys even if empty/null based on API docs
-             if (!['lyrics', 'prompt', 'seed', 'webhook_url', 'output_bit_rate'].includes(key)) {
-               // delete payload[key]; // Careful: might delete required fields if logic is complex
-            } else if(payload[key] === null) {
-                 delete payload[key]; // Only delete if explicitly null and optional
+            if (!['lyrics', 'prompt', 'seed', 'webhook_url', 'output_bit_rate'].includes(key)) {
+                // delete payload[key]; // Be careful with auto-deleting fields
+            } else if (payload[key] === null) {
+                delete payload[key]; // Only delete if explicitly null and optional
             }
         }
-         // Ensure at least one of tags, lyrics, or prompt is present
-        if (!payload.tags?.length && !payload.lyrics && !payload.prompt) {
-             alert("Please provide at least one of: Tags, Lyrics, or Prompt.");
-             return; // Stop submission
-        }
     });
+    // Ensure at least one of tags, lyrics, or prompt is present
+    if (!payload.tags?.length && !payload.lyrics && !payload.prompt) {
+        alert("Please provide at least one of: Tags, Lyrics, or Prompt.");
+        return; // Stop submission
+    }
 
-
-    await makeApiCall('/generations', payload, generateResponseOutput);
+    submitTask('generate', payload, generateResponseOutput);
 });
 
 // Extend Form Submission
@@ -257,25 +322,26 @@ extendForm.addEventListener('submit', async (e) => {
     const audioFileInput = document.getElementById('extend-audio-file');
     let audioData = {};
 
-    if (audioSource === 'url') {
-        if (!audioUrlInput.value) {
-            alert("Please provide an Audio URL.");
-            return;
-        }
-        audioData.audio_url = audioUrlInput.value;
-    } else {
-        if (!audioFileInput.files || audioFileInput.files.length === 0) {
-            alert("Please select an audio file to upload.");
-            return;
-        }
-        try {
+    // Handle audio source (URL or Base64)
+    try {
+        if (audioSource === 'url') {
+            if (!audioUrlInput.value) {
+                alert("Please provide an Audio URL."); return;
+            }
+            audioData.audio_url = audioUrlInput.value;
+        } else {
+            if (!audioFileInput.files || audioFileInput.files.length === 0) {
+                alert("Please select an audio file to upload."); return;
+            }
+            // Show loading indicator while reading file
+            extendResponseOutput.textContent = 'Reading audio file...';
             audioData.audio_base64 = await readFileAsBase64(audioFileInput.files[0]);
-        } catch (error) {
-            displayError(extendResponseOutput, `Error reading file: ${error.message}`);
-            return;
+            extendResponseOutput.textContent = 'Audio file read successfully. Sending request...'; // Update status
         }
+    } catch (error) {
+        displayError(extendResponseOutput, { message: `Error reading file: ${error.message}` });
+        return;
     }
-
 
     const payload = {
         ...audioData, // Add audio_url or audio_base64
@@ -286,43 +352,28 @@ extendForm.addEventListener('submit', async (e) => {
         prompt_strength: parseFloat(document.getElementById('extend-prompt-strength').value) || DEFAULT_PROMPT_STRENGTH,
         seed: parseInt(document.getElementById('extend-seed').value) || null,
         webhook_url: document.getElementById('extend-webhook-url').value || null,
-        num_songs: parseInt(document.getElementById('extend-num-songs').value) || 1,
-        output_format: document.getElementById('extend-output-format').value || 'ogg',
+        num_songs: parseInt(document.getElementById('extend-num-songs').value) || DEFAULT_NUM_SONGS,
+        output_format: document.getElementById('extend-output-format').value || DEFAULT_OUTPUT_FORMAT,
         output_bit_rate: parseInt(document.getElementById('extend-output-bit-rate').value) || null,
         side: document.getElementById('extend-side').value,
         extend_duration: parseFloat(document.getElementById('extend-duration').value) || null, // API requires float
         crop_duration: parseFloat(document.getElementById('extend-crop-duration').value) // Defaults to 0.0 if not provided or invalid
     };
 
-     // Validation for extend_duration
-    if (payload.extend_duration === null) {
-        alert("Please specify the Extend Duration.");
-        return;
-    }
-     if (payload.extend_duration < 0 || payload.extend_duration > 85.0) {
-        alert("Extend Duration must be between 0 and 85.0 seconds.");
-        return;
-     }
+    // Validation for extend_duration
+    if (payload.extend_duration === null) { alert("Please specify the Extend Duration."); return; }
+    if (payload.extend_duration < 0 || payload.extend_duration > 85.0) { alert("Extend Duration must be between 0 and 85.0 seconds."); return; }
 
-
-    // Remove null/empty values similar to generate
+    // Remove null/empty optional values
     Object.keys(payload).forEach(key => {
-        if (payload[key] === null || payload[key] === '') {
-            if (!['lyrics', 'prompt', 'seed', 'webhook_url', 'output_bit_rate', 'audio_url', 'audio_base64'].includes(key)) {
-                 // Careful with deletions
-            } else if (payload[key] === null) {
-                delete payload[key];
-            }
+        if ((payload[key] === null || payload[key] === '') && !['audio_url', 'audio_base64', 'side', 'extend_duration'].includes(key)) { // Keep required ones
+            if (payload[key] === null) delete payload[key];
         }
-         // Ensure at least one of tags, lyrics, or prompt is present (unless instrumental)
-         if (!payload.instrumental && !payload.tags?.length && !payload.lyrics && !payload.prompt) {
-             alert("Please provide at least one of: Tags, Lyrics, or Prompt for non-instrumental extension.");
-             return; // Stop submission
-         }
-         // Instrumental checks might be needed based on API specifics
     });
+    if (!payload.instrumental && !payload.tags?.length && !payload.lyrics && !payload.prompt) { alert("Please provide at least one of: Tags, Lyrics, or Prompt for non-instrumental extension."); return; }
 
-    await makeApiCall('/generations/extend', payload, extendResponseOutput);
+
+    submitTask('extend', payload, extendResponseOutput);
 });
 
 // Inpaint Form Submission
@@ -334,23 +385,21 @@ inpaintForm.addEventListener('submit', async (e) => {
     const audioFileInput = document.getElementById('inpaint-audio-file');
     let audioData = {};
 
-    if (audioSource === 'url') {
-        if (!audioUrlInput.value) {
-            alert("Please provide an Audio URL.");
-            return;
-        }
-        audioData.audio_url = audioUrlInput.value;
-    } else {
-        if (!audioFileInput.files || audioFileInput.files.length === 0) {
-            alert("Please select an audio file to upload.");
-            return;
-        }
-         try {
+    // Handle audio source (URL or Base64)
+    try {
+        if (audioSource === 'url') {
+            if (!audioUrlInput.value) { alert("Please provide an Audio URL."); return; }
+            audioData.audio_url = audioUrlInput.value;
+        } else {
+            if (!audioFileInput.files || audioFileInput.files.length === 0) { alert("Please select an audio file to upload."); return; }
+            // Show loading indicator while reading file
+            inpaintResponseOutput.textContent = 'Reading audio file...';
             audioData.audio_base64 = await readFileAsBase64(audioFileInput.files[0]);
-        } catch (error) {
-            displayError(inpaintResponseOutput, `Error reading file: ${error.message}`);
-            return;
+            inpaintResponseOutput.textContent = 'Audio file read successfully. Sending request...'; // Update status
         }
+    } catch (error) {
+        displayError(inpaintResponseOutput, { message: `Error reading file: ${error.message}` });
+        return;
     }
 
 
@@ -358,14 +407,8 @@ inpaintForm.addEventListener('submit', async (e) => {
     const end = parseFloat(document.getElementById('inpaint-sections-end').value);
     const lyrics = document.getElementById('inpaint-lyrics').value;
 
-    if (isNaN(start) || isNaN(end) || start < 0 || end <= start) {
-        alert("Please enter valid start and end times for the section (end must be greater than start).");
-        return;
-    }
-    if (!lyrics) {
-        alert("Lyrics are required for inpainting.");
-        return;
-    }
+    if (isNaN(start) || isNaN(end) || start < 0 || end <= start) { alert("Please enter valid start and end times for the section (end must be greater than start)."); return; }
+    if (!lyrics) { alert("Lyrics are required for inpainting."); return; }
 
     const payload = {
         ...audioData,
@@ -376,134 +419,50 @@ inpaintForm.addEventListener('submit', async (e) => {
         prompt_strength: parseFloat(document.getElementById('inpaint-prompt-strength').value) || DEFAULT_PROMPT_STRENGTH,
         seed: parseInt(document.getElementById('inpaint-seed').value) || null,
         webhook_url: document.getElementById('inpaint-webhook-url').value || null,
-        num_songs: parseInt(document.getElementById('inpaint-num-songs').value) || 1,
-        output_format: document.getElementById('inpaint-output-format').value || 'ogg',
+        num_songs: parseInt(document.getElementById('inpaint-num-songs').value) || DEFAULT_NUM_SONGS,
+        output_format: document.getElementById('inpaint-output-format').value || DEFAULT_OUTPUT_FORMAT,
         output_bit_rate: parseInt(document.getElementById('inpaint-output-bit-rate').value) || null,
         sections: [[start, end]], // API expects array of arrays
         selection_crop: document.getElementById('inpaint-selection-crop').checked
     };
 
     // Remove null/empty optional values
-     Object.keys(payload).forEach(key => {
-        if ((payload[key] === null || payload[key] === '') && !['lyrics', 'sections', 'audio_url', 'audio_base64'].includes(key)) {
-             delete payload[key];
+    Object.keys(payload).forEach(key => {
+        if ((payload[key] === null || payload[key] === '') && !['lyrics', 'sections', 'audio_url', 'audio_base64'].includes(key)) { // Keep required
+            if (payload[key] === null) delete payload[key];
         }
     });
 
-    await makeApiCall('/generations/inpaint', payload, inpaintResponseOutput);
+    submitTask('inpaint', payload, inpaintResponseOutput);
 });
 
 
-// --- Status Checking ---
-let statusIntervalId = null;
-let currentTaskId = null;
+// --- Status Checking Form ---
+// No longer polls, just tells the backend to start sending updates for a task ID
+statusForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const taskId = statusTaskIdInput.value;
+    requestStatusUpdates(taskId);
+});
 
-async function fetchStatus(taskId) {
-    const apiKey = getApiKey();
-    if (!apiKey) {
-        alert("Please enter your API Key to check status.");
-        return;
-    }
-     if (!taskId) {
-        alert("Please enter a Task ID to check status.");
-        return;
-     }
-
-    // Clear previous results if checking a new task
-    if (taskId !== currentTaskId) {
-         statusResponseOutput.textContent = 'Loading status...';
-         statusUpdatesDiv.innerHTML = '';
-         songLinksDiv.innerHTML = '';
-         if (statusIntervalId) {
-            clearInterval(statusIntervalId);
-            statusIntervalId = null;
-         }
-         currentTaskId = taskId;
-    } else {
-        // If checking the same task again, just indicate refresh
-        statusResponseOutput.textContent = 'Refreshing status...';
-    }
-
-
-    try {
-        const response = await fetch(`${API_BASE_URL}/generations/${taskId}`, {
-            method: 'GET',
-            headers: {
-                'Authorization': `Bearer ${apiKey}`
-            }
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-            // Throw error similar to POST requests
-             const error = new Error(`HTTP error! status: ${response.status}`);
-             error.response = response;
-             error.responseData = data;
-              // Try to extract a specific error message
-             let detail = data.detail;
-             if (typeof detail === 'object' && detail !== null) {
-                 if (Array.isArray(detail)) {
-                     error.message = detail.map(d => `${d.loc ? d.loc.join('.') + ': ' : ''}${d.msg}`).join('; ');
-                 } else if (detail.message) {
-                     error.message = detail.message;
-                 }
-             } else if (typeof detail === 'string') {
-                 error.message = detail;
-             }
-            throw error;
-        }
-
-        displayResponse(statusResponseOutput, data);
-        updateStatusDisplay(data);
-
-
-         // Stop polling if generation is complete (success or failure)
-        const finalStatus = data.status === 'SUCCESS' || data.status === 'FAILURE';
-        if (finalStatus && statusIntervalId) {
-             clearInterval(statusIntervalId);
-             statusIntervalId = null;
-             console.log("Polling stopped for task:", taskId);
-        } else if (!finalStatus && !statusIntervalId) {
-            // Start polling if not already polling and not final status
-            console.log("Starting polling for task:", taskId);
-            statusIntervalId = setInterval(() => fetchStatus(taskId), 5000); // Poll every 5 seconds
-        }
-
-
-    } catch (error) {
-         let errorMessage = error.message || 'An unknown error occurred.';
-         if(error.responseData && error.responseData.detail) {
-             errorMessage = typeof error.responseData.detail === 'string' ? error.responseData.detail : JSON.stringify(error.responseData.detail);
-         }
-        displayError(statusResponseOutput, `Status Check Failed: ${errorMessage}`);
-        // Stop polling on error
-        if (statusIntervalId) {
-            clearInterval(statusIntervalId);
-            statusIntervalId = null;
-        }
-        currentTaskId = null; // Reset current task ID on error
-    }
-}
-
+// --- Status Display Update Function ---
+// (This function now gets called by the 'status_update' WebSocket event handler)
 function updateStatusDisplay(data) {
-    statusUpdatesDiv.innerHTML = ''; // Clear previous updates for simplicity, or append if desired
-    songLinksDiv.innerHTML = '';
+    // Don't clear here, append or manage history intelligently if needed
+    // statusUpdatesDiv.innerHTML = ''; // Let's append new statuses instead
+    songLinksDiv.innerHTML = ''; // Clear old links
 
     const statusHistory = data.status_history || [{ status: data.status, timestamp: new Date().toISOString() }]; // Use history if available
 
-     // Display status history
-    statusHistory.forEach(update => {
+    // Clear existing content before redrawing history (optional, could append)
+    statusUpdatesDiv.innerHTML = '';
+
+    statusHistory.slice().reverse().forEach(update => { // Show latest first
         const p = document.createElement('p');
-        p.classList.add(`status-${update.status}`);
+        p.classList.add(`status-${update.status.replace(/ /g, '_')}`); // Replace spaces for CSS class names
         const timestamp = new Date(update.timestamp).toLocaleString();
         p.textContent = `${timestamp}: ${update.status}`;
-         // Prepend new status updates
-         if (statusUpdatesDiv.firstChild) {
-             statusUpdatesDiv.insertBefore(p, statusUpdatesDiv.firstChild);
-         } else {
-             statusUpdatesDiv.appendChild(p);
-         }
+        statusUpdatesDiv.appendChild(p); // Append new status updates
     });
 
 
@@ -517,156 +476,354 @@ function updateStatusDisplay(data) {
             a.rel = 'noopener noreferrer';
             songLinksDiv.appendChild(a);
         });
+    } else if (data.status === 'FAILURE') {
+        // Optionally display failure message more prominently
+        const p = document.createElement('p');
+        p.classList.add('status-FAILURE');
+        p.textContent = `Task Failed. Reason: ${data.error_message || 'Unknown error'}`;
+        if (statusUpdatesDiv.firstChild) {
+            statusUpdatesDiv.insertBefore(p, statusUpdatesDiv.firstChild);
+        } else {
+            statusUpdatesDiv.appendChild(p);
+        }
     }
 }
 
-
-statusForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const taskId = document.getElementById('status-task-id').value;
-    fetchStatus(taskId);
-});
 
 // --- Download Backend ---
 
 downloadBackendButton.addEventListener('click', async () => {
     const zip = new JSZip();
 
-    // Add Python backend file (app.py)
+    // Add Python backend file (app.py) - UPDATED FOR SOCKETIO
     const appPyContent = `
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, request as flask_request, jsonify
+from flask_socketio import SocketIO, emit, join_room, leave_room, disconnect
 from flask_cors import CORS
 import requests
 import os
 import logging
+import threading
+import time
+from engineio.payload import Payload
+
+# Increase payload size limit for Engine.IO (Socket.IO's transport layer)
+Payload.max_decode_packets = 500 # Allow larger base64 uploads
 
 app = Flask(__name__)
-CORS(app) # Allow requests from the frontend domain
+CORS(app) # Allow requests from frontend domain for HTTP (download button)
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading', max_http_buffer_size=50 * 1024 * 1024) # Allow all origins for WebSocket, increase buffer size for base64
 
 # Configure logging
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
 # --- Configuration ---
-# Ideally, load API key from environment variable or secure config
-# For simplicity here, it expects the key from the frontend request header
 SONAUTO_API_BASE = "https://api.sonauto.ai/v1"
+# Read poll interval from environment or use default from config.js
+STATUS_POLL_INTERVAL_SECONDS = int(os.environ.get('STATUS_POLL_INTERVAL', 5000)) / 1000.0
 
-# --- Routes ---
+# Store active status polling threads: {client_sid: {task_id: thread_object}}
+active_status_polls = {}
+poll_lock = threading.Lock() # To safely modify the active_status_polls dict
 
+# --- Helper Function for Sonauto API Calls ---
+def call_sonauto_api(endpoint, method='POST', api_key=None, payload=None, task_id=None):
+    """Makes a call to the Sonauto API."""
+    if not api_key:
+        return {"error": "API key missing"}, 401
+
+    headers = {"Authorization": api_key}
+    url = f"{SONAUTO_API_BASE}{endpoint}"
+    if task_id:
+        url = f"{SONAUTO_API_BASE}/generations/{task_id}" # Status check URL
+
+    try:
+        logging.info(f"Calling Sonauto API: {method} {url}")
+        if method == 'POST':
+            headers["Content-Type"] = "application/json"
+            # logging.debug(f"Payload keys: {list(payload.keys())}") # Log keys, not full payload
+            response = requests.post(url, json=payload, headers=headers)
+        elif method == 'GET':
+            response = requests.get(url, headers=headers)
+        else:
+            return {"error": "Unsupported HTTP method"}, 405
+
+        response.raise_for_status() # Raise HTTPError for bad responses (4xx or 5xx)
+        return response.json(), response.status_code
+
+    except requests.exceptions.RequestException as e:
+        logging.error(f"Error calling Sonauto API ({url}): {e}")
+        error_detail = "Error connecting to Sonauto API."
+        status_code = 503 # Service Unavailable
+        if e.response is not None:
+            status_code = e.response.status_code
+            try:
+                error_detail = e.response.json().get('detail', error_detail)
+            except ValueError:
+                error_detail = e.response.text
+            # Try to parse FastAPI validation errors specifically
+            if isinstance(error_detail, list):
+                try:
+                    error_detail = "; ".join([f"{d.get('loc', ['unknown'])[1]}: {d.get('msg', 'Validation error')}" for d in error_detail])
+                except Exception:
+                    error_detail = str(error_detail) # Fallback
+        return {"error": "Sonauto API error", "detail": error_detail}, status_code
+
+    except Exception as e:
+        logging.exception(f"Unexpected error during Sonauto API call ({url}).")
+        return {"error": "Internal server error"}, 500
+
+# --- Status Polling Background Task ---
+def poll_status_task(sid, api_key, task_id):
+    """Polls Sonauto status for a task_id and emits updates to the client."""
+    logging.info(f"[SID: {sid}] Starting status polling for task: {task_id}")
+    last_status = None
+    consecutive_errors = 0
+    max_errors = 3 # Stop polling after this many consecutive errors
+
+    while True:
+        # Check if this task should still be polled for this client
+        with poll_lock:
+            if sid not in active_status_polls or task_id not in active_status_polls[sid]:
+                logging.info(f"[SID: {sid}] Stopping polling for task {task_id} (client disconnected or requested stop).")
+                break # Exit the loop if polling was cancelled
+
+            # Check if the thread object itself is marked for stop (another way to signal stop)
+            current_thread = threading.current_thread()
+            if getattr(current_thread, "should_stop", False):
+                logging.info(f"[SID: {sid}] Stopping polling for task {task_id} (thread marked to stop).")
+                break
+
+        status_data, status_code = call_sonauto_api(None, method='GET', api_key=api_key, task_id=task_id)
+
+        if status_code >= 400:
+            logging.error(f"[SID: {sid}] Error fetching status for task {task_id}: {status_code} - {status_data.get('detail', status_data.get('error', 'Unknown error'))}")
+            consecutive_errors += 1
+            # Emit error to client
+            socketio.emit('api_error', {
+                'message': f"Failed to fetch status for task {task_id}",
+                'detail': status_data,
+                'requestType': 'status',
+                'context': 'status_polling',
+                'taskId': task_id
+            }, to=sid)
+            if consecutive_errors >= max_errors:
+                logging.warning(f"[SID: {sid}] Stopping polling for task {task_id} due to {max_errors} consecutive errors.")
+                break # Stop polling after too many errors
+            time.sleep(STATUS_POLL_INTERVAL_SECONDS * 2) # Wait longer after error
+            continue # Try again after delay
+
+        # Reset error count on success
+        consecutive_errors = 0
+
+        current_status = status_data.get('status')
+        logging.info(f"[SID: {sid}] Status for task {task_id}: {current_status}")
+
+        # Emit update only if status changed or first time
+        # if current_status != last_status: # Only send changes? No, send full update each time for simplicity.
+        socketio.emit('status_update', {
+            'taskId': task_id,
+            'statusData': status_data
+        }, to=sid)
+        last_status = current_status
+
+        # Stop polling if task is finished (SUCCESS or FAILURE)
+        if current_status in ['SUCCESS', 'FAILURE']:
+            logging.info(f"[SID: {sid}] Task {task_id} reached final state: {current_status}. Stopping polling.")
+            break
+
+        # Wait before next poll
+        time.sleep(STATUS_POLL_INTERVAL_SECONDS)
+
+    # Clean up after loop finishes or breaks
+    stop_polling_for_task(sid, task_id)
+    logging.info(f"[SID: {sid}] Polling thread finished for task: {task_id}")
+
+
+def stop_polling_for_task(sid, task_id):
+    """Safely remove a task from the polling dictionary."""
+    with poll_lock:
+        if sid in active_status_polls and task_id in active_status_polls[sid]:
+            thread_to_stop = active_status_polls[sid].pop(task_id, None)
+            if not active_status_polls[sid]: # Remove SID entry if no more tasks
+                del active_status_polls[sid]
+            logging.info(f"[SID: {sid}] Removed task {task_id} from active polls.")
+            # Optionally signal the thread to stop if needed (though it should exit naturally)
+            if thread_to_stop:
+                setattr(thread_to_stop, "should_stop", True)
+
+
+def stop_all_polling_for_client(sid):
+    """Stop all polling threads for a disconnecting client."""
+    with poll_lock:
+        if sid in active_status_polls:
+            task_ids = list(active_status_polls[sid].keys())
+            logging.info(f"[SID: {sid}] Stopping all ({len(task_ids)}) polling threads for disconnecting client.")
+            for task_id in task_ids:
+                thread_to_stop = active_status_polls[sid].pop(task_id, None)
+                if thread_to_stop:
+                    setattr(thread_to_stop, "should_stop", True) # Signal thread to stop
+            del active_status_polls[sid] # Remove client entry
+
+
+# --- SocketIO Event Handlers ---
+
+@socketio.on('connect')
+def handle_connect():
+    sid = flask_request.sid
+    logging.info(f"Client connected: {sid}")
+    emit('message', {'data': 'Connected to backend proxy!', 'sid': sid}) # Send confirmation
+
+@socketio.on('disconnect')
+def handle_disconnect():
+    sid = flask_request.sid
+    logging.info(f"Client disconnected: {sid}")
+    # Stop any status polling threads associated with this client
+    stop_all_polling_for_client(sid)
+
+@socketio.on('submit_task')
+def handle_submit_task(data):
+    """Handles generate, extend, and inpaint requests."""
+    sid = flask_request.sid
+    logging.info(f"[SID: {sid}] Received 'submit_task' event. Type: {data.get('type')}")
+
+    api_key = data.get('apiKey')
+    payload = data.get('payload')
+    task_type = data.get('type') # 'generate', 'extend', 'inpaint'
+
+    if not api_key or not payload or not task_type:
+        logging.warning(f"[SID: {sid}] Invalid 'submit_task' data received.")
+        emit('api_error', {'message': 'Invalid request data.', 'requestType': task_type}, to=sid)
+        return
+
+    # Determine Sonauto endpoint
+    endpoint_map = {
+        'generate': '/generations',
+        'extend': '/generations/extend',
+        'inpaint': '/generations/inpaint'
+    }
+    endpoint = endpoint_map.get(task_type)
+
+    if not endpoint:
+        logging.warning(f"[SID: {sid}] Unknown task type: {task_type}")
+        emit('api_error', {'message': f"Unknown task type: {task_type}", 'requestType': task_type}, to=sid)
+        return
+
+    # Add Bearer prefix if missing
+    if not api_key.startswith('Bearer '):
+        api_key = f'Bearer {api_key}'
+
+    response_data, status_code = call_sonauto_api(endpoint, method='POST', api_key=api_key, payload=payload)
+
+    # Send response back to the specific client
+    if status_code < 400:
+        logging.info(f"[SID: {sid}] Task submission successful for type {task_type}. Task ID: {response_data.get('task_id')}")
+        emit('task_response', {
+            'requestType': task_type,
+            'response': response_data
+        }, to=sid)
+        # Automatically start status polling if task_id received
+        if response_data.get('task_id'):
+            handle_get_status({'apiKey': api_key, 'taskId': response_data['task_id']}, sid_override=sid) # Start polling
+    else:
+        logging.error(f"[SID: {sid}] Task submission failed for type {task_type}. Status: {status_code}, Response: {response_data}")
+        emit('api_error', {
+            'message': f"API call failed for {task_type}",
+            'detail': response_data,
+            'statusCode': status_code,
+            'requestType': task_type
+        }, to=sid)
+
+
+@socketio.on('get_status')
+def handle_get_status(data, sid_override=None):
+    """Handles status check requests and starts polling."""
+    sid = sid_override or flask_request.sid # Use override if called internally
+    task_id = data.get('taskId')
+    api_key = data.get('apiKey')
+
+    logging.info(f"[SID: {sid}] Received 'get_status' request for task: {task_id}")
+
+    if not api_key or not task_id:
+        logging.warning(f"[SID: {sid}] Invalid 'get_status' data received.")
+        emit('api_error', {'message': 'Invalid status request data (missing key or task ID).', 'requestType': 'status'}, to=sid)
+        return
+
+    # Add Bearer prefix if missing
+    if not api_key.startswith('Bearer '):
+        api_key = f'Bearer {api_key}'
+
+    # Stop any previous polling for the same task *for this client*
+    stop_polling_for_task(sid, task_id)
+
+    # Check if polling is already active for this task/client (shouldn't be due to stop above, but belt-and-suspenders)
+    with poll_lock:
+        if sid in active_status_polls and task_id in active_status_polls.get(sid, {}):
+            logging.info(f"[SID: {sid}] Polling already active for task {task_id}. No action needed.")
+            return # Already polling
+
+    # Start a new polling thread
+    logging.info(f"[SID: {sid}] Initiating new polling thread for task: {task_id}")
+    poll_thread = threading.Thread(target=poll_status_task, args=(sid, api_key, task_id), daemon=True)
+
+    # Store the thread object
+    with poll_lock:
+        if sid not in active_status_polls:
+            active_status_polls[sid] = {}
+        active_status_polls[sid][task_id] = poll_thread
+
+    poll_thread.start()
+    logging.info(f"[SID: {sid}] Polling thread started for task: {task_id}")
+    # Initial status is fetched by the thread itself
+
+
+# --- Simple HTTP Route for Health Check / Info ---
 @app.route('/')
 def index():
-    # Simple route to check if the server is running
-    return jsonify({"message": "Sonauto Backend Proxy Running"})
-
-@app.route('/generations', methods=['POST'])
-@app.route('/generations/extend', methods=['POST'])
-@app.route('/generations/inpaint', methods=['POST'])
-def proxy_generation():
-    """Proxies generation requests to the Sonauto API."""
-    api_key = request.headers.get('Authorization')
-    if not api_key:
-        return jsonify({"error": "Authorization header missing"}), 401
-
-    # Determine the correct Sonauto endpoint based on the request path
-    endpoint_suffix = request.path # e.g., '/generations', '/generations/extend'
-    target_url = f"{SONAUTO_API_BASE}{endpoint_suffix}"
-
-    try:
-        payload = request.get_json()
-        if not payload:
-             return jsonify({"error": "Request body must be JSON"}), 400
-
-        logging.info(f"Proxying request to: {target_url}")
-        # logging.debug(f"Payload: {payload}") # Be careful logging potentially sensitive data like lyrics
-
-        headers = {
-            "Authorization": api_key,
-            "Content-Type": "application/json"
-        }
-
-        response = requests.post(target_url, json=payload, headers=headers)
-        response.raise_for_status() # Raise HTTPError for bad responses (4xx or 5xx)
-
-        return jsonify(response.json()), response.status_code
-
-    except requests.exceptions.RequestException as e:
-        logging.error(f"Error proxying request to Sonauto: {e}")
-        # Try to return Sonauto's error message if possible
-        error_detail = "Error connecting to Sonauto API."
-        if e.response is not None:
-             try:
-                 error_detail = e.response.json().get('detail', error_detail)
-             except ValueError: # Handle cases where response is not JSON
-                 error_detail = e.response.text
-             return jsonify({"error": "Sonauto API error", "detail": error_detail}), e.response.status_code
-        else:
-            return jsonify({"error": "Network error contacting Sonauto API"}), 503 # Service Unavailable
-
-    except Exception as e:
-        logging.exception("An unexpected error occurred during generation proxy.") # Log full traceback
-        return jsonify({"error": "Internal server error"}), 500
-
-
-@app.route('/generations/<task_id>', methods=['GET'])
-def proxy_status(task_id):
-    """Proxies status check requests to the Sonauto API."""
-    api_key = request.headers.get('Authorization')
-    if not api_key:
-        return jsonify({"error": "Authorization header missing"}), 401
-
-    target_url = f"{SONAUTO_API_BASE}/generations/{task_id}"
-
-    try:
-        logging.info(f"Proxying status request for task {task_id} to: {target_url}")
-
-        headers = {
-            "Authorization": api_key
-        }
-
-        response = requests.get(target_url, headers=headers)
-        response.raise_for_status()
-
-        return jsonify(response.json()), response.status_code
-
-    except requests.exceptions.RequestException as e:
-        logging.error(f"Error proxying status request to Sonauto: {e}")
-        error_detail = "Error connecting to Sonauto API."
-        if e.response is not None:
-             try:
-                 error_detail = e.response.json().get('detail', error_detail)
-             except ValueError:
-                  error_detail = e.response.text
-             return jsonify({"error": "Sonauto API error", "detail": error_detail}), e.response.status_code
-        else:
-            return jsonify({"error": "Network error contacting Sonauto API"}), 503
-
-    except Exception as e:
-        logging.exception("An unexpected error occurred during status proxy.")
-        return jsonify({"error": "Internal server error"}), 500
-
+    return jsonify({
+        "message": "Sonauto Backend Proxy Running (WebSocket Ready)",
+        "status_polling_interval_seconds": STATUS_POLL_INTERVAL_SECONDS,
+        "active_clients": len(active_status_polls),
+        "active_polls_total": sum(len(tasks) for tasks in active_status_polls.values())
+    })
 
 if __name__ == '__main__':
-    # Use environment variable for port or default to 5000
     port = int(os.environ.get('PORT', 5000))
-    # Run on 0.0.0.0 to make it accessible on the network
-    # For production, consider using a proper WSGI server like Gunicorn
-    app.run(host='0.0.0.0', port=port, debug=False) # Turn debug off for production/sharing
+    logging.info(f"Starting Flask-SocketIO server on host 0.0.0.0, port {port}")
+    # Use socketio.run to handle both HTTP and WebSocket traffic
+    socketio.run(app, host='0.0.0.0', port=port, debug=False, use_reloader=False) # debug=True can cause issues with threads/sockets
+
 `;
     zip.file("app.py", appPyContent);
 
-    // Add requirements.txt
+    // Add requirements.txt - UPDATED
     const requirementsContent = `
 Flask>=2.0
 requests>=2.25
 Flask-Cors>=3.0
+Flask-SocketIO>=5.0 # Added WebSocket library
+python-engineio>=4.0 # Required by Flask-SocketIO
+python-socketio>=5.0 # Required by Flask-SocketIO
+Werkzeug>=2.0 # Often needed with specific Flask/SocketIO versions
 `;
     zip.file("requirements.txt", requirementsContent);
 
-    // Add a README
+    // Add a README - UPDATED
     const readmeContent = `
-# Sonauto API Backend Proxy
+# Sonauto API Backend Proxy (WebSocket Enabled)
 
-This simple Flask server acts as a proxy between the frontend UI and the official Sonauto API (https://api.sonauto.ai).
+This Python Flask server acts as a proxy between the frontend UI and the official Sonauto API (https://api.sonauto.ai), using WebSockets for real-time communication.
+
+## Features
+
+*   Proxies Generate, Extend, and Inpaint requests to Sonauto.
+*   Uses WebSockets (Socket.IO) for communication with the frontend.
+*   Handles API key authentication passed from the frontend via WebSocket messages.
+*   Receives Task IDs from Sonauto and automatically starts polling the Sonauto status endpoint in the background.
+*   Pushes status updates back to the specific frontend client via WebSockets in real-time.
+*   Handles Base64 audio uploads for Extend/Inpaint via WebSocket messages.
+*   Includes a simple HTTP endpoint \`/\` for health checks.
+*   Provides a downloadable .zip package for easy setup.
 
 ## Setup
 
@@ -687,33 +844,39 @@ This simple Flask server acts as a proxy between the frontend UI and the officia
 python app.py
 \`\`\`
 
-By default, the server will run on \`http://127.0.0.1:5000\`. It listens on \`0.0.0.0\` so it can be accessed from other devices on your local network if needed (use your machine's local IP address instead of 127.0.0.1 in that case).
+By default, the server will run on \`http://0.0.0.0:5000\`. It listens on \`0.0.0.0\` so it can be accessed from other devices on your local network. The server handles both standard HTTP requests (like the root path \`/\`) and WebSocket connections.
 
 ## Frontend Configuration
 
-1.  Make sure the frontend code (HTML/CSS/JS) is served (e.g., using a simple HTTP server or by opening the \`index.html\` file directly in some browsers, though CORS issues might arise).
-2.  In the \`config.js\` file of the frontend, update the \`API_BASE_URL\` to point to your running backend server:
+1.  Make sure the frontend code (HTML/CSS/JS) is served (e.g., using a simple HTTP server, or just opening \`index.html\` might work depending on browser security settings).
+2.  In the \`config.js\` file of the frontend, ensure the \`WEBSOCKET_URL\` points to your running backend server (including the correct protocol \`ws://\` or \`wss://\` if using SSL). The default is usually \`ws://127.0.0.1:5000\`.
     \`\`\`javascript
-    /* @tweakable Base URL for the backend API proxy */
-    export const API_BASE_URL = "http://127.0.0.1:5000";
+    /* @tweakable WebSocket URL for real-time communication */
+    export const WEBSOCKET_URL = "ws://127.0.0.1:5000"; // Or your server's address
     \`\`\`
-3.  Open the frontend \`index.html\` in your browser. Enter your Sonauto API key in the Authentication section.
-4.  Use the forms to make requests. The requests will go to your local Python server, which will then forward them to the Sonauto API using your key.
+3.  The \`API_BASE_URL\` in \`config.js\` is now less critical for API calls but might still be used for things like the initial download button or if you add other standard HTTP endpoints later.
+4.  Open the frontend \`index.html\` in your browser. Enter your Sonauto API key in the Authentication section.
+5.  Use the forms to make requests. The requests will be sent via WebSocket to your local Python server, which will then call the Sonauto API using your key and push status updates back.
 
 ## Security Note
 
-This proxy server expects the Sonauto API key to be sent in the \`Authorization\` header from the frontend. This is simpler for this example, but **not recommended for production environments** where the backend should ideally handle the API key securely (e.g., loaded from environment variables on the server) and not expose it to the client-side.
+This proxy server expects the Sonauto API key to be sent with each WebSocket message. While convenient for this example, be aware that the key is still handled by the client-side JavaScript. For higher security applications, consider implementing server-side API key management where the key never leaves the backend.
 `;
     zip.file("README.md", readmeContent);
 
 
     // Generate the zip file and trigger download
     try {
+        downloadBackendButton.textContent = "Generating Zip...";
+        downloadBackendButton.disabled = true;
         const content = await zip.generateAsync({ type: "blob" });
-        saveAs(content, "sonauto_backend_proxy.zip");
+        saveAs(content, "sonauto_backend_proxy_websocket.zip");
     } catch (error) {
         console.error("Error generating zip file:", error);
         alert("Failed to generate backend zip file.");
+    } finally {
+        downloadBackendButton.textContent = "Download Backend (.zip)";
+        downloadBackendButton.disabled = false;
     }
 });
 
@@ -726,3 +889,5 @@ if (tabContents.length > 0) {
     tabContents[0].classList.add('active');
 }
 
+// Initialize WebSocket connection on load
+setupWebSocket();
