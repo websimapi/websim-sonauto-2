@@ -276,10 +276,7 @@ def handle_submit_task(data):
             'response': response_data,
             'originalPayload': original_payload_for_storage # Send back the storable payload
         }, to=sid)
-        # Automatically start status polling if task_id received and feature enabled (via frontend)
-        # Frontend will now explicitly request status updates via 'get_status' if AUTO_SUBSCRIBE_STATUS is true
-        // if task_id:
-            // handle_get_status({'apiKey': api_key, 'taskId': task_id}, sid_override=sid) # Pass key with Bearer
+        // Frontend will now explicitly request status updates via 'get_status' if AUTO_SUBSCRIBE_STATUS is true
     else:
         logging.error(f"[SID: {sid}] Task submission failed for type {task_type}. Status: {status_code}, Response: {response_data}")
         emit('api_error', {
@@ -307,18 +304,18 @@ def handle_get_status(data, sid_override=None):
     # Add Bearer prefix if missing
     api_key = api_key_raw if api_key_raw.startswith('Bearer ') else f'Bearer {api_key_raw}'
 
-    # Check if polling is already active for this task/client
+    // Check if polling is already active for this task/client
     with poll_lock:
         if sid in active_status_polls and task_id in active_status_polls.get(sid, {}):
-            # If thread exists and is alive, do nothing
+            // If thread exists and is alive, do nothing
             thread = active_status_polls[sid][task_id]
             if thread and thread.is_alive():
                  logging.info(f"[SID: {sid}] Polling already active and alive for task {task_id}. No action needed.")
-                 # Maybe emit current known status immediately?
-                 # For now, let the running thread handle updates.
+                 // Maybe emit current known status immediately?
+                 // For now, let the running thread handle updates.
                  return
             else:
-                 # Thread exists but is dead, clean it up before starting new one
+                 // Thread exists but is dead, clean it up before starting new one
                  logging.warning(f"[SID: {sid}] Found dead polling thread for task {task_id}. Cleaning up.")
                  stop_polling_for_task(sid, task_id) # Remove the dead thread entry
 
