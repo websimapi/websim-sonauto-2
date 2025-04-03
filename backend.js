@@ -301,7 +301,7 @@ def handle_get_status(data, sid_override=None):
         emit('api_error', {'message': 'Invalid status request data (missing key or task ID).', 'requestType': 'status'}, to=sid)
         return
 
-    # Add Bearer prefix if missing
+    // Add Bearer prefix if missing
     api_key = api_key_raw if api_key_raw.startswith('Bearer ') else f'Bearer {api_key_raw}'
 
     // Check if polling is already active for this task/client
