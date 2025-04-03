@@ -36,6 +36,14 @@ section {
     margin-bottom: 30px;
 }
 
+small {
+    display: block;
+    margin-top: -10px;
+    margin-bottom: 10px;
+    font-size: 0.9em;
+    color: #666;
+}
+
 label {
     display: block;
     margin-bottom: 5px;
@@ -89,6 +97,11 @@ button {
 
 button:hover {
     background-color: #413a9a;
+}
+
+button:disabled {
+    background-color: #ccc;
+    cursor: not-allowed;
 }
 
 code {
@@ -183,31 +196,34 @@ pre code {
 
 .attribution-link {
     position: fixed;
-    top: 15px;
+    top: 15px; /* Positioned at the top right */
     right: 15px;
-    padding: 8px 15px;
-    background-color: #5a4fcf;
-    color: white;
+    padding: 8px 15px; /* Default padding, adjust as needed */
+    background-color: #000000; /* Black background */
+    color: white; /* White text */
     text-decoration: none;
-    border-radius: 4px;
-    font-size: 14px;
+    border-radius: 4px; /* Default border radius */
+    font-size: 14px; /* Default font size */
+    border: 2px solid #df1d48; /* Red border */
     box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
     z-index: 1000;
     transition: all 0.3s ease;
-    display: flex;
-    align-items: center;
+    display: inline-flex; /* Use flex to align items */
+    align-items: center; /* Center items vertically */
 }
 
 .attribution-link img {
-    position: absolute;
-    left: 8px;
-    top: 50%;
-    transform: translateY(-50%);
-    height: auto;
+    /* Logo styling */
+    width: 24px; /* Default logo width */
+    height: auto; /* Maintain aspect ratio */
+    vertical-align: middle;
+    margin-right: 8px; /* Default margin */
+    /* Removed absolute positioning */
 }
 
+
 .attribution-link:hover {
-    background-color: #413a9a;
+    background-color: #333; /* Slightly lighter black on hover */
     transform: translateY(-2px);
     box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
 }
@@ -269,6 +285,14 @@ pre code {
     justify-content: space-between;
     align-items: center;
     margin-bottom: 20px;
+    flex-wrap: wrap; /* Allow wrapping on smaller screens */
+    gap: 10px;
+}
+
+.gallery-filters small {
+    margin: 0; /* Reset margins for small text */
+    width: 100%; /* Make it take full width if wrapped */
+    text-align: right;
 }
 
 .gallery-button {
@@ -294,7 +318,7 @@ pre code {
     box-shadow: 0 2px 8px rgba(0,0,0,0.1);
     display: flex;
     flex-direction: column;
-    cursor: pointer; 
+    cursor: pointer;
     transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -330,23 +354,9 @@ pre code {
 }
 
 .song-card-controls {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-top: auto;
-}
-
-.song-card-like {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    cursor: pointer;
-    font-size: 0.9em;
-    color: #666;
-}
-
-.song-card-like.liked {
-    color: #e91e63;
+    /* Removed like button, so controls might be empty or repurposed */
+    margin-top: auto; /* Pushes audio player down if controls are hidden */
+    min-height: 20px; /* Ensure some space even if empty */
 }
 
 .gallery-loading {
@@ -361,55 +371,20 @@ audio {
     margin-top: 10px;
 }
 
-#download-backend .instructions {
-    margin-top: 10px;
-    padding: 15px;
-    background-color: #e9ecef;
-    border: 1px solid #ced4da;
-    border-radius: 5px;
-}
-
-#download-backend .instructions h4 {
-    margin-top: 0;
-    color: #495057;
-}
-
-#download-backend .instructions ol {
-    padding-left: 20px;
-}
-
-#download-backend .instructions-details summary {
-    cursor: pointer;
-    font-weight: bold;
-    margin-bottom: 10px;
-    color: #5a4fcf;
-    display: inline-block;
-    padding: 5px 10px;
-    border: 1px solid transparent;
-    border-radius: 4px;
-}
-#download-backend .instructions-details summary:hover {
-    border-color: #ccc;
-}
-#download-backend .instructions-details {
-    margin-top: 15px;
-}
-
-/* Modal for detailed view */
 .modal-overlay {
     position: fixed;
     top: 0;
     left: 0;
     right: 0;
     bottom: 0;
-    background-color: rgba(0, 0, 0, 0.7);
+    background-color: rgba(0, 0, 0, 0.7); /* Default, can be overridden by config */
     display: flex;
     justify-content: center;
     align-items: center;
     z-index: 1000;
     opacity: 0;
     visibility: hidden;
-    transition: opacity 0.3s ease, visibility 0.3s ease;
+    transition: opacity 0.3s ease, visibility 0.3s ease; /* Default, can be overridden */
 }
 
 .modal-overlay.active {
@@ -419,20 +394,21 @@ audio {
 
 .modal-content {
     background: white;
-    border-radius: 8px;
+    border-radius: 8px; /* Default, can be overridden */
     padding: 25px;
     max-width: 90%;
     max-height: 90%;
     overflow-y: auto;
     position: relative;
     box-shadow: 0 5px 20px rgba(0, 0, 0, 0.3);
+    /* width and height set via JS from config */
 }
 
 .modal-close {
     position: absolute;
     top: 15px;
     right: 15px;
-    font-size: 24px;
+    font-size: 24px; /* Default, can be overridden */
     cursor: pointer;
     color: #666;
     background: none;
@@ -460,7 +436,8 @@ audio {
 
 .song-details-meta {
     display: flex;
-    justify-content: space-between;
+    /* Removed justify-content: space-between; as likes are gone */
+    justify-content: flex-start;
     align-items: center;
     color: #666;
     font-size: 0.9em;
@@ -525,10 +502,12 @@ audio {
 .status-timestamp {
     font-size: 0.85em;
     color: #777;
+    margin-right: 10px; /* Add space between timestamp and text */
 }
 
 .status-text {
     font-weight: bold;
+    text-align: right; /* Align status text to the right */
 }
 
 .status-item.status-RECEIVED { background-color: #e0e0e0; }
@@ -542,6 +521,14 @@ audio {
 .status-item.status-SAVING { background-color: #c3e6cb; }
 .status-item.status-SUCCESS { background-color: #a3cfbb; }
 .status-item.status-FAILURE { background-color: #f5c6cb; color: #721c24;}
+.status-item.status-TRANSCRIBE_TASK_STARTED,
+.status-item.status-TRANSCRIBE_STAGE_1,
+.status-item.status-TRANSCRIBE_STAGE_2,
+.status-item.status-TRANSCRIBE_STAGE_3,
+.status-item.status-TRANSCRIBE_DONE {
+    background-color: #fdfdfe;
+    border: 1px solid #eee;
+}
 
 .song-details-prompt-data {
     background-color: #f5f5f5;

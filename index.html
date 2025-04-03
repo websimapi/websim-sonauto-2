@@ -2,14 +2,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sonauto API Showcase (WebSocket)</title>
+    <title>Sonauto API Showcase (Direct Frontend)</title>
     <link rel="stylesheet" href="style.css">
     <script type="importmap">
     {
       "imports": {
         "htmx.org": "https://unpkg.com/htmx.org@1.9.10",
-        "hyperscript.org": "https://unpkg.com/hyperscript.org@0.9.12",
-        "socket.io-client": "https://cdn.socket.io/4.7.5/socket.io.esm.min.js"
+        "hyperscript.org": "https://unpkg.com/hyperscript.org@0.9.12"
       }
     }
     </script>
@@ -17,12 +16,13 @@
 </head>
 <body>
     <div class="container">
-        <h1>Sonauto API Showcase (WebSocket)</h1>
+        <h1>Sonauto API Showcase (Direct Frontend)</h1>
 
         <section id="authentication">
             <h2>Authentication</h2>
             <label for="api-key">API Key:</label>
             <input type="password" id="api-key" placeholder="your_api_key_here">
+            <small>Your API key is used directly in browser requests to the Sonauto API.</small>
         </section>
 
         <section id="generation">
@@ -85,7 +85,7 @@
                     <button type="submit">Generate Song</button>
                 </form>
                 <div class="response-output" id="generate-response">
-                    <h4>Response / Status:</h4>
+                    <h4>API Response / Status:</h4>
                     <pre><code>{}</code></pre>
                 </div>
             </div>
@@ -153,7 +153,7 @@
                     <button type="submit">Extend Song</button>
                 </form>
                 <div class="response-output" id="extend-response">
-                    <h4>Response / Status:</h4>
+                    <h4>API Response / Status:</h4>
                     <pre><code>{}</code></pre>
                 </div>
             </div>
@@ -218,18 +218,18 @@
                     <button type="submit">Inpaint Section</button>
                 </form>
                 <div class="response-output" id="inpaint-response">
-                    <h4>Response / Status:</h4>
+                    <h4>API Response / Status:</h4>
                     <pre><code>{}</code></pre>
                 </div>
             </div>
         </section>
 
         <section id="status">
-            <h2>Generation Status</h2>
+            <h2>Generation Status Check</h2>
             <form id="status-form">
                 <label for="status-task-id">Task ID:</label>
                 <input type="text" id="status-task-id" required placeholder="task_id_from_response">
-                <button type="submit">Subscribe to Status Updates</button>
+                <button type="submit">Check Task Status</button>
             </form>
             <div class="response-output" id="status-response">
                 <h4>Latest Status Data:</h4>
@@ -241,15 +241,15 @@
         </section>
 
         <section id="gallery">
-            <h2 id="gallery-title">Sonauto Generated Music Gallery</h2>
+            <h2 id="gallery-title">Generated Music Gallery (This Session)</h2>
 
             <div class="gallery-filters">
                 <button id="gallery-refresh" class="gallery-button">Refresh Gallery</button>
                 <select id="gallery-sort">
                     <option value="newest">Newest First</option>
                     <option value="oldest">Oldest First</option>
-                    <option value="most-liked">Most Liked</option>
                 </select>
+                <small>Gallery shows songs successfully generated during this browser session.</small>
             </div>
 
             <div id="gallery-songs" class="gallery-container">
@@ -258,29 +258,7 @@
             </div>
         </section>
 
-        <section id="download-backend">
-            <h2>Backend Proxy</h2>
-            <button id="download-backend-button">Download Backend (.zip)</button>
-            <details class="instructions-details">
-                <summary>Backend Setup Instructions</summary>
-                <div class="instructions">
-                    <h4>Instructions:</h4>
-                    <ol>
-                        <li>Download and unzip the backend code.</li>
-                        <li>Open a terminal or command prompt in the unzipped folder.</li>
-                        <li>Create & activate virtual env: <code>python -m venv venv && source venv/bin/activate</code> (or <code>venv\Scripts\activate</code> on Windows)</li>
-                        <li>Install dependencies: <code>pip install -r requirements.txt</code></li>
-                        <li>Run the backend server: <code>python app.py</code></li>
-                        <li>The backend will run locally (usually at <code>ws://127.0.0.1:5000</code>). Ensure <code>WEBSOCKET_URL</code> in <code>config.js</code> matches.</li>
-                        <li>Use this webpage (served from local files or http server) to interact with your local backend.</li>
-                    </ol>
-                </div>
-            </details>
-        </section>
     </div>
-
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.0/FileSaver.min.js"></script>
 
     <a href="https://sonauto.ai" target="_blank" rel="noopener noreferrer" class="attribution-link" id="attribution-link">Powered by Sonauto</a>
 

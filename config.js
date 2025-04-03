@@ -1,12 +1,9 @@
 /**
- * Configuration settings for the Sonauto API Showcase frontend.
+ * Configuration settings for the Sonauto API Showcase frontend (Direct API).
  */
 
-/* @tweakable Base URL for the backend API proxy (HTTP for initial setup/download, potentially WebSocket URL if different) */
-export const API_BASE_URL = "http://127.0.0.1:5000"; // Default to local proxy HTTP URL
-
-/* @tweakable WebSocket URL for real-time communication with the backend proxy */
-export const WEBSOCKET_URL = "ws://127.0.0.1:5000"; // Default to local proxy WebSocket URL
+/* @tweakable Base URL for the Sonauto API */
+export const SONAUTO_API_BASE_URL = "https://api.sonauto.ai/v1";
 
 /* @tweakable Default value for prompt_strength parameter */
 export const DEFAULT_PROMPT_STRENGTH = 2.3;
@@ -17,11 +14,14 @@ export const DEFAULT_NUM_SONGS = 1;
 /* @tweakable Default output audio format */
 export const DEFAULT_OUTPUT_FORMAT = 'ogg';
 
-/* @tweakable Polling interval in milliseconds used by the *backend* to check Sonauto task status */
-export const STATUS_POLL_INTERVAL = 5000; // 5 seconds - Note: This now primarily affects the backend polling
+/* @tweakable Interval for checking task status in milliseconds */
+export const POLLING_INTERVAL_MS = 3000; // 3 seconds
+
+/* @tweakable Max attempts for status polling before giving up */
+export const MAX_POLLING_ATTEMPTS = 100; // 100 attempts * 3s = 300s = 5 minutes timeout
 
 /* @tweakable Title to display for the gallery section */
-export const GALLERY_TITLE = "Generated Music Gallery"; /* @tweakable Simplified title */
+export const GALLERY_TITLE = "Generated Music Gallery (This Session)"; /* @tweakable Updated title */
 
 /* @tweakable Max number of songs to display in the gallery */
 export const GALLERY_MAX_DISPLAY = 20;
@@ -29,34 +29,28 @@ export const GALLERY_MAX_DISPLAY = 20;
 /* @tweakable Sort gallery by newest first */
 export const GALLERY_SORT_NEWEST_FIRST = true;
 
-/* @tweakable Allow users to like songs in gallery */
-export const GALLERY_ENABLE_LIKES = true;
-
-/* @tweakable Whether users can only like each song once */
-export const GALLERY_LIKES_ONCE_PER_USER = true;
-
 /* @tweakable Enable detailed song view when clicked */
 export const GALLERY_ENABLE_DETAILED_VIEW = true;
 
 /* @tweakable Height of the detailed view modal (in px) */
-export const DETAILED_VIEW_HEIGHT = 500;
+export const DETAILED_VIEW_HEIGHT = 550; /* @tweakable Increased height slightly */
 
 /* @tweakable Width of the detailed view modal (in px) */
-export const DETAILED_VIEW_WIDTH = 600;
+export const DETAILED_VIEW_WIDTH = 650; /* @tweakable Increased width slightly */
 
 /* @tweakable Background color for the modal overlay */
-export const MODAL_OVERLAY_BACKGROUND = "rgba(0, 0, 0, 0.7)";
+export const MODAL_OVERLAY_BACKGROUND = "rgba(0, 0, 0, 0.75)"; /* @tweakable Slightly darker overlay */
 
 /* @tweakable Border radius for the modal content (in px) */
 export const MODAL_CONTENT_BORDER_RADIUS = 8;
 
 /* @tweakable Font size for the modal close button (in px) */
-export const MODAL_CLOSE_BUTTON_SIZE = 24;
+export const MODAL_CLOSE_BUTTON_SIZE = 28; /* @tweakable Slightly larger close button */
 
 /* @tweakable Animation duration for modal transitions (in ms) */
 export const MODAL_ANIMATION_DURATION = 300;
 
-/* @tweakable Whether to store task data when tasks are submitted */
+/* @tweakable Whether to store task data in memory during the session */
 export const ENABLE_TASK_STORAGE = true;
 
 /* @tweakable Maximum number of task data entries to keep in memory */
@@ -83,8 +77,8 @@ export const ATTRIBUTION_TEXT_COLOR = "white";
 /* @tweakable Attribution link font size (in px) */
 export const ATTRIBUTION_FONT_SIZE = 14;
 
-/* @tweakable Attribution link padding (in px) */
-export const ATTRIBUTION_PADDING = "8px 15px 8px 40px";
+/* @tweakable Attribution link padding (use CSS units like px, em) */
+export const ATTRIBUTION_PADDING = "8px 15px"; /* @tweakable Adjusted padding for inline logo */
 
 /* @tweakable Attribution link border radius (in px) */
 export const ATTRIBUTION_BORDER_RADIUS = 4;
@@ -104,26 +98,23 @@ export const ATTRIBUTION_BORDER_WIDTH = 2;
 /* @tweakable Attribution link logo width (in px) */
 export const ATTRIBUTION_LOGO_WIDTH = 24;
 
-/* @tweakable Attribution link logo margin (in px) */
+/* @tweakable Attribution link logo margin (right margin, in px) */
 export const ATTRIBUTION_LOGO_MARGIN = 8;
 
-/* @tweakable Whether to automatically subscribe to status updates when a task is created */
-export const AUTO_SUBSCRIBE_STATUS = true;
-
-/* @tweakable Whether to store status updates in the database */
+/* @tweakable Whether to store status updates in task data history */
 export const STORE_STATUS_HISTORY = true;
 
-/* @tweakable Maximum number of status entries to store per song */
-export const MAX_STATUS_HISTORY = 20;
+/* @tweakable Maximum number of status entries to store per song in memory */
+export const MAX_STATUS_HISTORY = 25; /* @tweakable Increased max history slightly */
 
-/* @tweakable Whether to store prompt data with songs */
+/* @tweakable Whether to store prompt data with songs in memory */
 export const STORE_PROMPT_DATA = true;
 
-/* @tweakable What prompt data to include in database entries */
-export const PROMPT_DATA_FIELDS = ["tags", "prompt", "lyrics", "instrumental", "prompt_strength", "seed"];
+/* @tweakable What prompt data to include in memory entries */
+export const PROMPT_DATA_FIELDS = ["tags", "prompt", "lyrics", "instrumental", "prompt_strength", "seed", "output_format", "output_bit_rate", "extend_params", "inpaint_params"]; /* @tweakable Added extend/inpaint params */
 
-/* @tweakable Text shown while gallery songs are loading */
+/* @tweakable Text shown while gallery songs are loading (less relevant now) */
 export const GALLERY_LOADING_TEXT = "Loading songs...";
 
 /* @tweakable Text shown in gallery when no songs are available */
-export const GALLERY_EMPTY_TEXT = "No songs generated yet.";
+export const GALLERY_EMPTY_TEXT = "No songs generated yet in this session.";
