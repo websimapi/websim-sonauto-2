@@ -2,14 +2,16 @@
 import {
     SONAUTO_API_BASE_URL, DEFAULT_PROMPT_STRENGTH, POLLING_INTERVAL_MS, MAX_POLLING_ATTEMPTS,
     DEFAULT_NUM_SONGS, DEFAULT_OUTPUT_FORMAT, GALLERY_TITLE, GALLERY_MAX_DISPLAY,
-    GALLERY_SORT_NEWEST_FIRST, GALLERY_ENABLE_DETAILED_VIEW, DETAILED_VIEW_HEIGHT,
+    /* GALLERY_SORT_NEWEST_FIRST - this is handled by the select value */
+    GALLERY_ENABLE_DETAILED_VIEW, DETAILED_VIEW_HEIGHT,
     DETAILED_VIEW_WIDTH, MODAL_OVERLAY_BACKGROUND, MODAL_CONTENT_BORDER_RADIUS,
     MODAL_CLOSE_BUTTON_SIZE, MODAL_ANIMATION_DURATION, ATTRIBUTION_TEXT, ATTRIBUTION_BACKGROUND_COLOR,
     ATTRIBUTION_TEXT_COLOR, ATTRIBUTION_FONT_SIZE, ATTRIBUTION_PADDING, ATTRIBUTION_BORDER_RADIUS,
     ATTRIBUTION_LOGO_WIDTH, ATTRIBUTION_LOGO_MARGIN, ATTRIBUTION_BORDER_WIDTH, ATTRIBUTION_BORDER_COLOR,
     ATTRIBUTION_TOP_POSITION, ATTRIBUTION_RIGHT_POSITION, STORE_STATUS_HISTORY, MAX_STATUS_HISTORY,
     STORE_PROMPT_DATA, PROMPT_DATA_FIELDS, ENABLE_TASK_STORAGE, MAX_TASK_STORAGE,
-    DEFAULT_TAGS, GENERATION_PARAM_PRIORITY, MAX_CONTENT_PARAMS, GALLERY_LOADING_TEXT, GALLERY_EMPTY_TEXT
+    DEFAULT_TAGS, GENERATION_PARAM_PRIORITY, MAX_CONTENT_PARAMS, GALLERY_LOADING_TEXT, GALLERY_EMPTY_TEXT,
+    MAX_UPLOAD_SIZE_MB // Import max upload size
 } from './config.js';
 
 // --- DOM Elements ---
@@ -48,8 +50,8 @@ const galleryRefreshButton = document.getElementById('gallery-refresh');
 const gallerySortSelect = document.getElementById('gallery-sort');
 
 // --- State Variables ---
-// In-memory storage for task data and generated songs (replaces database)
-const taskData = {}; // { taskId: { type, tags, prompt, lyrics, status_history, prompt_data, pollAttempts, intervalId } }
+// In-memory storage for task data and generated songs
+const taskData = {}; // { taskId: { type, status_history, prompt_data, latest_api_response, pollAttempts, intervalId } }
 const generatedSongs = []; // Array of successful song objects { id, title, audio_url, tags, prompt, lyrics, created_at, task_id, status_history, prompt_data }
 const activePolls = {}; // { taskId: { intervalId, attempts } }
 
@@ -57,6 +59,8 @@ const activePolls = {}; // { taskId: { intervalId, attempts } }
 function getApiKey() {
     const key = apiKeyInput.value.trim();
     if (!key) {
+        // Display error prominently if key is missing during an API call attempt
+        // We'll check this within callSonautoApi
         return null;
     }
     // Ensure Bearer prefix
@@ -74,16 +78,26 @@ function displayError(outputElement, errorData, isApiError = false) {
 
     if (errorData instanceof Error) { // Network error or JS error
         message = errorData.message;
-    } else if (typeof errorData === 'object' && errorData !== null) { // API error object
+    } else if (typeof errorData === 'object' && errorData !== null) { // Likely API error object
         message = errorData.message || errorData.error || 'API Error';
         if (errorData.detail) {
             // Attempt to format FastAPI validation errors nicely
-            if (Array.isArray(errorData.detail) && errorData.detail.length > 0 && errorData.detail[0].loc) {
+            if (Array.isArray(errorData.detail) && errorData.detail.length > 0 && errorData.detail[0]?.loc) {
                  try {
                      detail = errorData.detail.map(err => `${err.loc.join('.')}: ${err.msg}`).join('\n');
                  } catch (e) { detail = JSON.stringify(errorData.detail); }
             } else if (typeof errorData.detail === 'string') {
-                 detail = errorData.detail;
+                 // Check if the detail string itself is JSON
+                 try {
+                     const nestedDetail = JSON.parse(errorData.detail);
+                     if (Array.isArray(nestedDetail) && nestedDetail[0]?.loc) {
+                         detail = nestedDetail.map(err => `${err.loc.join('.')}: ${err.msg}`).join('\n');
+                     } else {
+                        detail = JSON.stringify(nestedDetail, null, 2); // Pretty print if it's other JSON
+                     }
+                 } catch (e) {
+                     detail = errorData.detail; // Keep as string if not JSON
+                 }
             } else {
                  detail = JSON.stringify(errorData.detail);
             }
@@ -94,8 +108,9 @@ function displayError(outputElement, errorData, isApiError = false) {
         message = errorData;
     }
 
-    outputElement.textContent = `Error: ${message}${detail ? `\nDetail: ${detail}` : ''}`;
+    outputElement.textContent = `Error: ${message}${detail ? `\nDetail:\n${detail}` : ''}`;
 }
+
 
 function parseTags(tagsString) {
     return tagsString.split(',').map(tag => tag.trim()).filter(tag => tag);
@@ -103,14 +118,31 @@ function parseTags(tagsString) {
 
 async function readFileAsBase64(file) {
     return new Promise((resolve, reject) => {
+        if (!file) {
+            return reject(new Error("No file selected."));
+        }
+
+        // Check file size before reading
+        const fileSizeMB = file.size / (1024 * 1024);
+        if (fileSizeMB > MAX_UPLOAD_SIZE_MB) {
+            return reject(new Error(`File size (${fileSizeMB.toFixed(1)}MB) exceeds the ${MAX_UPLOAD_SIZE_MB}MB limit.`));
+        }
+
         const reader = new FileReader();
         reader.onload = () => {
             // result includes "data:audio/ogg;base64,<actual_base64_string>"
             // We only need the part after the comma
-            const base64String = reader.result.split(',')[1];
+            const base64String = reader.result?.split(',')[1];
             if (!base64String) {
-                 reject(new Error("Could not read file as Base64."));
+                 reject(new Error("Could not read file content as Base64."));
+                 return;
             }
+            // Approximate check for Base64 string size (slightly larger than original)
+            const base64SizeMB = (base64String.length * 0.75) / (1024 * 1024);
+             if (base64SizeMB > MAX_UPLOAD_SIZE_MB) {
+                 reject(new Error(`Encoded file size (${base64SizeMB.toFixed(1)}MB) exceeds the ${MAX_UPLOAD_SIZE_MB}MB limit.`));
+                 return;
+             }
             resolve(base64String);
         };
         reader.onerror = (error) => reject(error);
@@ -123,6 +155,12 @@ function setFormEnabled(formElement, isEnabled) {
     const button = formElement.querySelector('button[type="submit"]');
     if (button) {
         button.disabled = !isEnabled;
+        button.textContent = isEnabled ? button.dataset.originalText || 'Submit' : 'Processing...';
+         // Store original text if not already stored
+         if (isEnabled && !button.dataset.originalText) {
+            // Get text content excluding potential spinner icon if added later
+             button.dataset.originalText = button.textContent;
+         }
     }
 }
 
@@ -145,9 +183,8 @@ function renderGallery() {
     } else if (sortOption === 'oldest') {
         sortedSongs.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
     }
-    // Removed 'most-liked' sort
 
-    // Limit display
+    // Limit display (only applied after sorting)
     sortedSongs = sortedSongs.slice(0, GALLERY_MAX_DISPLAY);
 
     // Clear container
@@ -161,13 +198,24 @@ function renderGallery() {
 
         const title = document.createElement('div');
         title.className = 'song-card-title';
-        title.textContent = song.title || 'Untitled Song';
+        // Try to find a meaningful title from prompt, lyrics start, or tags
+        let displayTitle = 'Untitled Song';
+        if (song.prompt_data?.prompt) {
+            displayTitle = song.prompt_data.prompt.substring(0, 50) + (song.prompt_data.prompt.length > 50 ? '...' : '');
+        } else if (song.prompt_data?.lyrics) {
+            displayTitle = song.prompt_data.lyrics.substring(0, 50) + (song.prompt_data.lyrics.length > 50 ? '...' : '');
+        } else if (song.tags?.length > 0) {
+            displayTitle = song.tags.slice(0, 3).join(', ');
+        } else {
+             displayTitle = `Generated Song ${song.task_id.substring(0, 6)}`;
+        }
+        title.textContent = displayTitle;
+        title.title = song.prompt_data?.prompt || song.prompt_data?.lyrics || displayTitle; // Tooltip for longer titles
 
         const info = document.createElement('div');
         info.className = 'song-card-info';
-        // Use creation date from the task data if available
         const creationDate = song.created_at ? new Date(song.created_at).toLocaleDateString() : 'Unknown date';
-        info.textContent = `Generated on ${creationDate}`; // Removed 'Created by Anonymous'
+        info.textContent = `Generated on ${creationDate}`;
 
         const tagsContainer = document.createElement('div');
         tagsContainer.className = 'song-card-tags';
@@ -185,10 +233,9 @@ function renderGallery() {
         audio.src = song.audio_url;
         audio.preload = 'metadata'; // Don't load full audio until played
 
-        // Controls container (no longer needed for likes)
         const controls = document.createElement('div');
         controls.className = 'song-card-controls';
-        // Add any future controls here (e.g., re-generate, view details)
+        // Future controls could go here
 
         songCard.appendChild(title);
         songCard.appendChild(info);
@@ -198,18 +245,24 @@ function renderGallery() {
 
         // Add click handler for detailed view if enabled
         if (GALLERY_ENABLE_DETAILED_VIEW) {
-            songCard.addEventListener('click', () => {
-                // Find the full song details (might be slightly different from gallery display version)
+            songCard.addEventListener('click', (e) => {
+                // Prevent opening modal if click was on the audio player controls
+                if (e.target.closest('audio')) {
+                    return;
+                }
+                // Find the full song details from generatedSongs array
                 const fullSongData = generatedSongs.find(s => s.task_id === song.task_id);
                 if (fullSongData) {
                     showSongDetails(fullSongData);
                 } else {
                     console.warn("Could not find full song data for task ID:", song.task_id);
-                    // Optionally show basic details from the card's song object
+                    // Show basic details from the card's song object as fallback
                     showSongDetails(song);
                 }
             });
+             songCard.style.cursor = 'pointer'; // Indicate clickable
         }
+
 
         galleryContainer.appendChild(songCard);
     });
@@ -226,7 +279,7 @@ function initDetailedView() {
     modalOverlay.className = 'modal-overlay';
     modalOverlay.id = 'song-detail-modal';
     modalOverlay.style.backgroundColor = MODAL_OVERLAY_BACKGROUND;
-    modalOverlay.style.transitionDuration = `${MODAL_ANIMATION_DURATION}ms`;
+    modalOverlay.style.transition = `opacity ${MODAL_ANIMATION_DURATION}ms ease, visibility ${MODAL_ANIMATION_DURATION}ms ease`;
 
 
     const modalContent = document.createElement('div');
@@ -234,13 +287,14 @@ function initDetailedView() {
     modalContent.style.width = `${DETAILED_VIEW_WIDTH}px`;
     modalContent.style.maxHeight = `${DETAILED_VIEW_HEIGHT}px`;
     modalContent.style.borderRadius = `${MODAL_CONTENT_BORDER_RADIUS}px`;
-    modalContent.style.transitionDuration = `${MODAL_ANIMATION_DURATION}ms`;
+    // Transition for content can be added if needed, e.g., transform
 
 
     const closeButton = document.createElement('button');
     closeButton.className = 'modal-close';
-    closeButton.innerHTML = '&times;';
+    closeButton.innerHTML = '&times;'; // HTML entity for 'x'
     closeButton.style.fontSize = `${MODAL_CLOSE_BUTTON_SIZE}px`;
+    closeButton.setAttribute('aria-label', 'Close song details');
     closeButton.addEventListener('click', () => modalOverlay.classList.remove('active'));
 
     const songDetailsContainer = document.createElement('div');
@@ -251,11 +305,19 @@ function initDetailedView() {
     modalOverlay.appendChild(modalContent);
     document.body.appendChild(modalOverlay);
 
+    // Close modal on overlay click
     modalOverlay.addEventListener('click', (e) => {
         if (e.target === modalOverlay) {
             modalOverlay.classList.remove('active');
         }
     });
+
+    // Close modal on Escape key press
+     document.addEventListener('keydown', (e) => {
+         if (e.key === 'Escape' && modalOverlay.classList.contains('active')) {
+             modalOverlay.classList.remove('active');
+         }
+     });
 }
 
 function showSongDetails(song) {
@@ -265,7 +327,10 @@ function showSongDetails(song) {
     const container = document.getElementById('song-details-container');
     if (!modal || !container) {
         console.error("Detailed view modal elements not found.");
-        return;
+        initDetailedView(); // Try to initialize if missing
+        modal = document.getElementById('song-detail-modal');
+        container = document.getElementById('song-details-container');
+        if (!modal || !container) return; // Still failed
     }
 
     // Use data from the provided song object (which should be from generatedSongs array)
@@ -276,12 +341,14 @@ function showSongDetails(song) {
 
     const title = document.createElement('h2');
     title.className = 'song-details-title';
-    title.textContent = song.title || 'Untitled Song';
+    // Use the full prompt/lyrics/tags for the title in the modal
+    let modalTitle = song.prompt_data?.prompt || song.prompt_data?.lyrics || (song.tags?.join(', ')) || 'Untitled Song';
+    title.textContent = modalTitle;
+
 
     const meta = document.createElement('div');
     meta.className = 'song-details-meta';
-    const creationDate = song.created_at ? new Date(song.created_at).toLocaleDateString() : 'Unknown date';
-    // Removed likes display
+    const creationDate = song.created_at ? new Date(song.created_at).toLocaleString() : 'Unknown date/time';
     meta.innerHTML = `<span>Generated on ${creationDate}</span>`;
 
     header.appendChild(title);
@@ -310,7 +377,15 @@ function showSongDetails(song) {
             tagsHtml += `<span class="song-details-tag">${tag}</span>`;
         });
         tagsHtml += '</div>';
-    } else {
+    } else if (song.prompt_data?.tags && song.prompt_data.tags.length > 0) {
+        // Fallback to initial tags if final ones aren't in song object
+         tagsHtml = '<div class="song-details-tags">';
+         song.prompt_data.tags.forEach(tag => {
+             tagsHtml += `<span class="song-details-tag">${tag}</span>`;
+         });
+         tagsHtml += '</div>';
+    }
+     else {
         tagsHtml = '<p>No tags specified.</p>';
     }
 
@@ -328,15 +403,22 @@ function showSongDetails(song) {
     }
 
     let statusHistorySection = '';
-    const history = song.status_history || taskData[song.task_id]?.status_history || [];
-    if (history.length > 0) {
+    // Get history from taskData using song.task_id as key
+    const taskHistory = taskData[song.task_id]?.status_history || song.status_history || [];
+    if (taskHistory.length > 0) {
         let statusHtml = '<div class="song-details-status-history">';
         // Show latest first
-        history.slice().reverse().forEach(status => {
+        taskHistory.slice().reverse().forEach(status => {
             const timestamp = status.timestamp ? new Date(status.timestamp).toLocaleString() : 'Unknown time';
+            let statusText = status.status;
+            if (status.status === 'FAILURE' && status.error_message) {
+                statusText += ` - ${status.error_message}`;
+            } else if (status.status === 'TIMEOUT') {
+                 statusText += ` - ${status.error_message || 'Polling timed out.'}`;
+            }
             statusHtml += `<div class="status-item status-${status.status.replace(/ /g, '_')}">
                 <span class="status-timestamp">${timestamp}</span>
-                <span class="status-text">${status.status}</span>
+                <span class="status-text">${statusText}</span>
             </div>`;
         });
         statusHtml += '</div>';
@@ -349,14 +431,49 @@ function showSongDetails(song) {
     }
 
     let promptDataSection = '';
-    const promptData = song.prompt_data || taskData[song.task_id]?.prompt_data;
+    // Get full prompt data from taskData
+    const promptData = taskData[song.task_id]?.prompt_data || song.prompt_data;
     if (promptData && Object.keys(promptData).length > 0) {
+        // Create a copy and remove base64 if present before stringifying
+        const displayData = { ...promptData };
+        if (displayData.audio_base64) displayData.audio_base64 = '<omitted>';
+
         promptDataSection = `
             <div class="song-details-section">
-                <h3>Generation Parameters</h3>
-                <pre class="song-details-prompt-data">${JSON.stringify(promptData, null, 2)}</pre>
+                <h3>Generation Parameters (Initial Request)</h3>
+                <pre class="song-details-prompt-data">${JSON.stringify(displayData, null, 2)}</pre>
             </div>
         `;
+    }
+
+    let finalParamsSection = '';
+    // Show final parameters from the last API response if available
+    const finalApiResponse = taskData[song.task_id]?.latest_api_response;
+    if (finalApiResponse && finalApiResponse.status === 'SUCCESS') {
+         const finalParams = {
+             lyrics: finalApiResponse.lyrics,
+             prompt: finalApiResponse.prompt,
+             tags: finalApiResponse.tags,
+             seed: finalApiResponse.seed,
+             prompt_strength: finalApiResponse.prompt_strength,
+             inpaint_params: finalApiResponse.inpaint_params,
+             extend_params: finalApiResponse.extend_params,
+             output_format: finalApiResponse.output_format, // Assuming API returns this
+             output_bit_rate: finalApiResponse.output_bit_rate // Assuming API returns this
+         };
+         // Clean up null/undefined values for display
+         Object.keys(finalParams).forEach(key => {
+            if (finalParams[key] === null || finalParams[key] === undefined) delete finalParams[key];
+         });
+
+         if (Object.keys(finalParams).length > 0) {
+             finalParamsSection = `
+                <div class="song-details-section">
+                    <h3>Generation Parameters (Final Result)</h3>
+                    <pre class="song-details-prompt-data">${JSON.stringify(finalParams, null, 2)}</pre>
+                </div>
+             `;
+         }
     }
 
 
@@ -369,8 +486,9 @@ function showSongDetails(song) {
             ${tagsHtml}
         </div>
         ${lyricsSection}
-        ${statusHistorySection}
         ${promptDataSection}
+        ${finalParamsSection}
+        ${statusHistorySection}
         <div class="song-details-section">
             <h3>Task ID</h3>
             <code>${song.task_id || 'Not available'}</code>
@@ -380,11 +498,14 @@ function showSongDetails(song) {
     modal.classList.add('active');
 }
 
+
 // --- API Call Function ---
 async function callSonautoApi(endpoint, method = 'GET', payload = null) {
     const apiKey = getApiKey();
     if (!apiKey) {
-        throw new Error("API Key is missing. Please enter it in the Authentication section.");
+        // Alerting here provides immediate feedback if the key is missing
+        alert("API Key is missing. Please enter it in the Authentication section.");
+        throw new Error("API Key is missing.");
     }
 
     const url = `${SONAUTO_API_BASE_URL}${endpoint}`;
@@ -392,7 +513,7 @@ async function callSonautoApi(endpoint, method = 'GET', payload = null) {
         method: method,
         headers: {
             'Authorization': apiKey,
-            // Content-Type is only needed for POST/PUT with a body
+            // Content-Type is set below only if there's a payload
         },
     };
 
@@ -405,35 +526,47 @@ async function callSonautoApi(endpoint, method = 'GET', payload = null) {
     if (payload) {
         // Avoid logging full base64
         const logPayload = { ...payload };
-        if (logPayload.audio_base64) logPayload.audio_base64 = '<omitted>';
-        console.log("Payload:", logPayload);
+        if (logPayload.audio_base64) logPayload.audio_base64 = `<base64_omitted length=${logPayload.audio_base64.length}>`;
+        console.log("Payload:", JSON.stringify(logPayload, null, 2));
     }
 
 
     const response = await fetch(url, options);
 
     if (!response.ok) {
+        let errorBody = await response.text(); // Read error body as text first
         let errorData = {
             message: `API request failed with status ${response.status}`,
             statusCode: response.status,
-            detail: await response.text() // Attempt to get error body
+            detail: errorBody // Store raw text detail initially
         };
         try {
-            // Try parsing detail as JSON if possible
-            errorData.detail = JSON.parse(errorData.detail);
-        } catch (e) { /* Ignore if detail is not JSON */ }
+            // Try parsing the raw text body as JSON
+            const parsedJson = JSON.parse(errorBody);
+            // If parsing succeeds, store the parsed JSON object as detail
+            errorData.detail = parsedJson;
+            // Optionally extract a message from the parsed JSON if available
+             if (parsedJson.message) errorData.message = parsedJson.message;
+             if (parsedJson.error) errorData.message = parsedJson.error; // Use 'error' field if present
+
+        } catch (e) {
+            // If parsing fails, keep the raw text as detail
+            console.warn("API error response body was not valid JSON:", errorBody);
+        }
 
         console.error("API Error Response:", errorData);
-        throw errorData; // Throw an object
+        throw errorData; // Throw an object including status code and parsed/raw detail
     }
 
     // Handle successful response
-    // Check Content-Type because status endpoint returns plain text
+    // Check Content-Type because status endpoint (if used) might return plain text
+    // However, we are now using GET /generations/{task_id} which should always return JSON
     const contentType = response.headers.get('content-type');
     if (contentType && contentType.includes('application/json')) {
         return await response.json();
     } else {
-        // For status endpoint, return the plain text status
+        // Should not happen with GET /generations/{task_id}, but handle defensively
+        console.warn("API response was successful but not JSON. Content-Type:", contentType);
         return await response.text();
     }
 }
@@ -464,18 +597,19 @@ async function submitTask(type, payload, outputElement, formElement) {
             const taskId = responseData.task_id;
             statusTaskIdInput.value = taskId; // Update status form input
 
-            // Store task data immediately
+            // Store initial task data (including the payload used)
             storeTaskData(taskId, type, payload);
 
-            outputElement.textContent += `\n\nTask submitted successfully. Task ID: ${taskId}. Polling status...`;
+            outputElement.textContent += `\n\nTask submitted successfully. Task ID: ${taskId}.\nPolling status...`;
             startStatusPolling(taskId); // Start polling for status
         } else {
+             // Handle cases where API responds 2xx but without a task_id (unlikely)
              displayError(outputElement, { message: "API response did not include a task_id.", detail: responseData });
         }
 
     } catch (error) {
-        // Error object thrown by callSonautoApi or fetch itself
-        displayError(outputElement, error, true); // Mark as API error source
+        // Error object thrown by callSonautoApi (includes status code and parsed detail) or fetch itself
+        displayError(outputElement, error, true); // Pass the error object directly
     } finally {
         setFormEnabled(formElement, true); // Re-enable submit button
     }
@@ -490,19 +624,18 @@ function startStatusPolling(taskId) {
         return;
     }
     if (activePolls[taskId]) {
-        console.log(`Polling already active for task ${taskId}.`);
-        // Maybe refresh the display if user manually checks again
+        console.log(`Polling already active for task ${taskId}. Checking status immediately.`);
         checkStatus(taskId, true); // Force immediate check and display update
         return;
     }
 
     console.log(`Starting status polling for task: ${taskId}`);
 
-    // Clear previous status display for this specific task ID
+    // Clear previous status display only if this task ID matches the one in the input field
     if (statusTaskIdInput.value === taskId) {
          statusResponseOutput.textContent = 'Polling status...';
-         statusUpdatesDiv.innerHTML = '';
-         songLinksDiv.innerHTML = '';
+         statusUpdatesDiv.innerHTML = ''; // Clear history display
+         songLinksDiv.innerHTML = ''; // Clear song links
     }
 
     activePolls[taskId] = {
@@ -520,64 +653,70 @@ function startStatusPolling(taskId) {
 }
 
 async function checkStatus(taskId, forceUpdateDisplay = false) {
-    if (!activePolls[taskId]) {
+    if (!activePolls[taskId] && !forceUpdateDisplay) { // Allow forced check even if polling stopped/not active
         console.warn(`checkStatus called for task ${taskId}, but polling is not active.`);
-        return; // Polling was stopped
+        return;
     }
 
-    activePolls[taskId].attempts++;
-    console.log(`Checking status for task ${taskId} (Attempt ${activePolls[taskId].attempts})`);
+    // Increment attempts only if polling is active
+    if (activePolls[taskId]) {
+        activePolls[taskId].attempts++;
+        console.log(`Checking status for task ${taskId} (Attempt ${activePolls[taskId].attempts})`);
+    } else {
+         console.log(`Checking status for task ${taskId} (Manual check)`);
+    }
+
 
     try {
         // Use the GET /generations/{task_id} endpoint which gives full details
         const statusData = await callSonautoApi(`/generations/${taskId}`, 'GET');
 
-        // Store the status update locally
-        if (typeof statusData === 'object' && statusData !== null && statusData.status) {
-             storeStatusUpdate(taskId, statusData);
-        }
-
+        // Store the status update locally (handles history storage)
+        storeStatusUpdate(taskId, statusData);
 
         // Update UI only if this task is the one currently displayed in the status section OR forced
         if (statusTaskIdInput.value === taskId || forceUpdateDisplay) {
-            displayResponse(statusResponseOutput, statusData);
-            updateStatusDisplay(statusData, taskId); // Pass taskId for context
+            displayResponse(statusResponseOutput, statusData); // Show raw API response
+            updateStatusDisplay(taskId); // Update history/links based on stored data for this task
         }
 
-        // Check for terminal state
+        // Check for terminal state using the retrieved status data
         if (typeof statusData === 'object' && statusData !== null && (statusData.status === 'SUCCESS' || statusData.status === 'FAILURE')) {
             console.log(`Task ${taskId} reached final state: ${statusData.status}. Stopping polling.`);
-            stopStatusPolling(taskId);
+            stopStatusPolling(taskId); // Stop interval if active
 
             if (statusData.status === 'SUCCESS') {
-                // Add to gallery
+                // Add to gallery using the full data retrieved
                 addSongToGallery(statusData, taskId);
             }
-            // No need to return anything specific here
             return; // Stop further execution in this check
         }
 
-        // Check max attempts
+        // Check max attempts only if polling is active
         if (activePolls[taskId] && activePolls[taskId].attempts >= MAX_POLLING_ATTEMPTS) {
              console.warn(`Task ${taskId} reached max polling attempts (${MAX_POLLING_ATTEMPTS}). Stopping polling.`);
              stopStatusPolling(taskId);
+             // Store a final "TIMEOUT" status
+             storeStatusUpdate(taskId, { status: "TIMEOUT", timestamp: new Date().toISOString(), error_message: `Polling timed out after ${MAX_POLLING_ATTEMPTS} attempts.` });
+
              // Update UI to show timeout only if this task is currently displayed
              if (statusTaskIdInput.value === taskId) {
-                 statusUpdatesDiv.innerHTML += `<p style="color: orange;">Polling timed out after ${MAX_POLLING_ATTEMPTS} attempts.</p>`;
+                 updateStatusDisplay(taskId); // Refresh display to show TIMEOUT status
              }
-             // Store a final "TIMEOUT" status?
-             storeStatusUpdate(taskId, { status: "TIMEOUT", timestamp: new Date().toISOString(), error_message: "Polling timed out." });
         }
 
     } catch (error) {
         console.error(`Error checking status for task ${taskId}:`, error);
         // Update UI only if this task is currently displayed
-        if (statusTaskIdInput.value === taskId) {
-             displayError(statusResponseOutput, error, true);
-             statusUpdatesDiv.innerHTML = `<p style="color: red;">Error fetching status updates. Check console.</p>`;
+        if (statusTaskIdInput.value === taskId || forceUpdateDisplay) {
+             displayError(statusResponseOutput, error, true); // Show error in response box
+             // Add error message to history display
+             statusUpdatesDiv.innerHTML = `<p class="status-FAILURE">Error fetching status updates: ${error.message || 'Unknown error'}. Check console for details.</p>`;
         }
-        // Optionally stop polling after consecutive errors, or just let it time out
-        // For simplicity, we'll let it time out based on MAX_POLLING_ATTEMPTS
+        // Stop polling on error to prevent repeated failures (e.g., invalid task ID, auth error)
+        stopStatusPolling(taskId);
+         // Store a specific "FETCH_ERROR" status? Or rely on the console/response box error display?
+         // Let's just display the error for now.
     }
 }
 
@@ -589,143 +728,170 @@ function stopStatusPolling(taskId) {
     }
 }
 
-// --- Update Status Display (Called by checkStatus) ---
-function updateStatusDisplay(data, taskId) {
-    // data here is the full response from GET /generations/{task_id}
-
-    // Clear previous links
-    if (statusTaskIdInput.value === taskId) { // Only clear if it's the currently viewed task
-        songLinksDiv.innerHTML = '';
+// --- Update Status Display (Refactored to use stored taskData) ---
+function updateStatusDisplay(taskId) {
+    // Get the latest data stored for this task
+    const localTask = taskData[taskId];
+    if (!localTask) {
+        // If no local data, maybe it's an old task ID entered manually
+        // We already displayed the raw response, maybe show a message?
+         if (statusTaskIdInput.value === taskId) {
+            statusUpdatesDiv.innerHTML = `<p>Status history not available for this task in the current session.</p>`;
+            songLinksDiv.innerHTML = '';
+         }
+        return;
     }
 
-    const localTask = taskData[taskId];
-    const history = localTask?.status_history || [];
-    const currentStatus = (typeof data === 'object' && data?.status) ? data.status : 'UNKNOWN'; // Handle non-object response if API fails badly
+    const history = localTask.status_history || [];
+    const latestApiResponse = localTask.latest_api_response || {}; // Use latest full API response if stored
+    const currentStatus = latestApiResponse.status || (history.length > 0 ? history[history.length - 1].status : 'UNKNOWN');
 
-    // Update status history display only if it's the currently viewed task
-    if (statusTaskIdInput.value === taskId) {
-        statusUpdatesDiv.innerHTML = ''; // Clear previous history display
+    // Update status history display
+     statusUpdatesDiv.innerHTML = ''; // Clear previous history display
+     if (history.length > 0) {
         history.slice().reverse().forEach(update => {
             const p = document.createElement('p');
             p.classList.add(`status-${update.status.replace(/ /g, '_')}`);
             const timestamp = update.timestamp ? new Date(update.timestamp).toLocaleString() : 'Unknown time';
-            p.textContent = `${timestamp}: ${update.status}`;
-            if (update.status === 'FAILURE' && update.error_message) {
-                 p.textContent += ` - ${update.error_message}`;
-            } else if (update.status === 'TIMEOUT') {
-                 p.textContent += ` - ${update.error_message || 'Polling timed out.'}`;
+            let statusText = `${timestamp}: ${update.status}`;
+             if (update.status === 'FAILURE' && update.error_message) {
+                 statusText += ` - ${update.error_message}`;
+            } else if (update.status === 'TIMEOUT' && update.error_message) {
+                 statusText += ` - ${update.error_message}`;
             }
+            p.textContent = statusText;
             statusUpdatesDiv.appendChild(p);
         });
-    }
+     } else {
+         statusUpdatesDiv.innerHTML = `<p>No status updates received yet...</p>`;
+     }
 
 
-    // Display song links if successful (and it's the currently viewed task)
-    if (currentStatus === 'SUCCESS' && typeof data === 'object' && data?.song_paths && data.song_paths.length > 0) {
-         if (statusTaskIdInput.value === taskId) {
-            data.song_paths.forEach((url, index) => {
-                const a = document.createElement('a');
-                a.href = url;
-                a.textContent = `Download/Play Song ${index + 1}`;
-                a.target = '_blank';
-                a.rel = 'noopener noreferrer';
-                songLinksDiv.appendChild(a);
-            });
-        }
-    } else if (currentStatus === 'FAILURE' && statusTaskIdInput.value === taskId) {
-        // Optionally display failure message more prominently if not already last in history
-        const lastStatusElement = statusUpdatesDiv.querySelector('p:first-child');
-        if (!lastStatusElement || !lastStatusElement.classList.contains('status-FAILURE')) {
-            const p = document.createElement('p');
-            p.classList.add('status-FAILURE');
-            const errorMessage = (typeof data === 'object' && data?.error_message) ? data.error_message : 'Unknown error';
-            p.textContent = `Task Failed. Reason: ${errorMessage}`;
-            if (statusUpdatesDiv.firstChild) {
-                statusUpdatesDiv.insertBefore(p, statusUpdatesDiv.firstChild);
-            } else {
-                statusUpdatesDiv.appendChild(p);
-            }
-        }
+    // Display song links if successful
+    songLinksDiv.innerHTML = ''; // Clear previous links
+    if (currentStatus === 'SUCCESS' && latestApiResponse.song_paths && latestApiResponse.song_paths.length > 0) {
+         latestApiResponse.song_paths.forEach((url, index) => {
+            const a = document.createElement('a');
+            a.href = url;
+            a.textContent = `Download/Play Song ${index + 1}`;
+            a.target = '_blank'; // Open in new tab
+            a.rel = 'noopener noreferrer';
+            // Add download attribute? Maybe not, let user decide in new tab.
+            // a.download = `sonauto_song_${taskId}_${index + 1}.${url.split('.').pop() || 'audio'}`;
+            songLinksDiv.appendChild(a);
+        });
     }
 }
 
 
 // --- Task Data Storage (In-Memory) ---
-function storeTaskData(taskId, type, payload) {
+function storeTaskData(taskId, type, initialPayload) {
     if (!ENABLE_TASK_STORAGE) return;
 
     const promptData = {};
-    if (STORE_PROMPT_DATA && payload) {
+    if (STORE_PROMPT_DATA && initialPayload) {
         PROMPT_DATA_FIELDS.forEach(field => {
-            if (payload[field] !== undefined && payload[field] !== null) {
-                 // Special handling for nested params if needed later
-                if (field === 'extend_params') {
-                    promptData[field] = {
-                        side: payload.side,
-                        crop_duration: payload.crop_duration,
-                        audio_url: payload.audio_url, // Store original URL if used
-                        duration: payload.extend_duration, // Map key
-                        lyrics: payload.lyrics // Store original lyrics if any
-                    }
-                } else if (field === 'inpaint_params') {
-                     promptData[field] = {
-                         sections: payload.sections,
-                         selection_crop: payload.selection_crop,
-                         audio_url: payload.audio_url, // Store original URL if used
-                         lyrics: payload.lyrics // Store original lyrics
-                     }
-                }
-                 else if (field === 'tags' && Array.isArray(payload[field])) {
-                    promptData[field] = [...payload[field]]; // Copy array
-                 } else if (payload[field] !== 'omitted_for_storage') { // Avoid storing placeholder
-                    promptData[field] = payload[field];
+            if (initialPayload[field] !== undefined && initialPayload[field] !== null) {
+                 // Handle specific structuring or copying if needed
+                 if (field === 'tags' && Array.isArray(initialPayload[field])) {
+                    promptData[field] = [...initialPayload[field]]; // Copy array
+                 } else if (field === 'sections' && Array.isArray(initialPayload[field])) {
+                     promptData[field] = JSON.parse(JSON.stringify(initialPayload[field])); // Deep copy array of arrays
+                 } else if (field === 'audio_base64') {
+                     // Avoid storing large base64 string, maybe store metadata?
+                     promptData[field] = `<omitted length=${initialPayload[field].length}>`;
+                 } else {
+                    promptData[field] = initialPayload[field];
                  }
             }
         });
          // Ensure core fields are present even if null/empty in payload initially
-         if (!promptData.tags) promptData.tags = payload.tags || DEFAULT_TAGS;
-         if (!promptData.lyrics) promptData.lyrics = payload.lyrics || null;
-         if (!promptData.prompt) promptData.prompt = payload.prompt || null;
+         if (!promptData.tags) promptData.tags = DEFAULT_TAGS;
+         if (!promptData.lyrics) promptData.lyrics = null;
+         if (!promptData.prompt) promptData.prompt = null;
     }
 
+    // Initialize task entry
     taskData[taskId] = {
         type,
         status_history: [],
-        prompt_data: promptData,
-        // Store initial submission payload keys for reference, omitting base64
-        tags: payload.tags || DEFAULT_TAGS, // Use optional chaining
-        prompt: payload.prompt || '',
-        lyrics: payload.lyrics || '',
-        // created_at will be added when SUCCESS status is received from API
+        prompt_data: promptData, // Store the processed initial payload data
+        latest_api_response: null, // Store the full last response from GET /generations/{task_id}
+        // Other fields like pollAttempts, intervalId are managed in activePolls
     };
+
+    // Add an initial 'SUBMITTED' status
+    storeStatusUpdate(taskId, { status: 'SUBMITTED', timestamp: new Date().toISOString() });
+
 
     // Limit storage size
     const taskIds = Object.keys(taskData);
     if (taskIds.length > MAX_TASK_STORAGE) {
-        const oldestTaskId = taskIds.sort((a,b) => taskData[a]?.status_history[0]?.timestamp - taskData[b]?.status_history[0]?.timestamp)[0] || taskIds[0]; // Try sorting by first status time
+        // Find the oldest task based on the timestamp of its first status update
+        let oldestTaskId = taskIds[0];
+        let oldestTimestamp = Infinity;
+
+        taskIds.forEach(id => {
+            const firstStatus = taskData[id]?.status_history?.[0];
+            if (firstStatus?.timestamp) {
+                const timestamp = new Date(firstStatus.timestamp).getTime();
+                if (timestamp < oldestTimestamp) {
+                    oldestTimestamp = timestamp;
+                    oldestTaskId = id;
+                }
+            }
+        });
+
+
         if (taskData[oldestTaskId]) {
              stopStatusPolling(oldestTaskId); // Stop polling if removing active task data
              delete taskData[oldestTaskId];
-             console.log(`Removed oldest task data (${oldestTaskId}) to limit memory.`);
+             console.log(`Removed oldest task data (${oldestTaskId}) to limit memory usage.`);
         }
     }
 }
 
-function storeStatusUpdate(taskId, statusData) {
-    if (!taskData[taskId] || !STORE_STATUS_HISTORY) return;
+function storeStatusUpdate(taskId, apiResponseData) {
+    // If task doesn't exist (e.g., checking an old ID), don't store unless forced?
+    // For now, assume taskData[taskId] might not exist if checking old task ID manually
+    if (!taskData[taskId] && apiResponseData.status !== 'SUBMITTED') { // Allow storing initial 'SUBMITTED' even if taskData init races
+         console.warn(`Task data for ${taskId} not found. Cannot store status update:`, apiResponseData.status);
+         // If we want to store status for manually checked old tasks, we'd need to create an entry here.
+         // Let's skip for now to keep storage focused on session tasks.
+        return;
+    }
 
-    const statusEntry = {
-        status: statusData.status || 'UNKNOWN',
-        timestamp: statusData.created_at || statusData.timestamp || new Date().toISOString(), // Prefer API timestamp
-        error_message: statusData.error_message || null
-    };
+
+    // Store the latest full API response for this task
+     if (taskData[taskId]) {
+        taskData[taskId].latest_api_response = apiResponseData;
+     }
+
+
+    if (!STORE_STATUS_HISTORY || !taskData[taskId]) return; // Ensure taskData exists before accessing history
 
     const history = taskData[taskId].status_history;
-    const lastStatus = history[history.length - 1];
 
-    // Avoid flooding with identical statuses, but update timestamp
-    if (lastStatus && lastStatus.status === statusEntry.status) {
-        history[history.length - 1].timestamp = statusEntry.timestamp; // Update timestamp of last entry
+    // Use timestamp from API response ('created_at' for final states, maybe just 'timestamp' for intermediate?)
+    // Let's standardize on a 'timestamp' property for history entries.
+    const timestamp = apiResponseData.created_at || apiResponseData.timestamp || new Date().toISOString();
+
+    const statusEntry = {
+        status: apiResponseData.status || 'UNKNOWN',
+        timestamp: timestamp,
+        // Include error message if present in the API response
+        error_message: apiResponseData.error_message || null
+    };
+
+
+    const lastStatus = history.length > 0 ? history[history.length - 1] : null;
+
+    // Avoid flooding with identical statuses unless it's a key status like GENERATING or SUCCESS/FAILURE/TIMEOUT
+     const keyStatuses = ['GENERATING', 'SUCCESS', 'FAILURE', 'TIMEOUT', 'SUBMITTED'];
+    if (lastStatus && lastStatus.status === statusEntry.status && !keyStatuses.includes(statusEntry.status)) {
+         // Optional: Update timestamp of last identical non-key status? Or just skip? Let's skip for cleaner history.
+         // history[history.length - 1].timestamp = statusEntry.timestamp;
+         return; // Don't add duplicate intermediate status
     } else {
         history.push(statusEntry);
         // Limit history size
@@ -734,67 +900,74 @@ function storeStatusUpdate(taskId, statusData) {
         }
     }
 
-     // Store final successful data details in main task object for gallery
-    if (statusEntry.status === 'SUCCESS') {
-        taskData[taskId].created_at = statusData.created_at; // Store final creation time
-        taskData[taskId].song_paths = statusData.song_paths;
-        // Update prompt_data with final values from API if they differ
-        if (taskData[taskId].prompt_data) {
-            if (statusData.lyrics) taskData[taskId].prompt_data.lyrics = statusData.lyrics;
-            if (statusData.tags) taskData[taskId].prompt_data.tags = statusData.tags;
-            if (statusData.prompt) taskData[taskId].prompt_data.prompt = statusData.prompt;
-            if (statusData.seed) taskData[taskId].prompt_data.seed = statusData.seed;
-             // Capture extend/inpaint params as returned by API
-             if (statusData.extend_params) taskData[taskId].prompt_data.extend_params = statusData.extend_params;
-             if (statusData.inpaint_params) taskData[taskId].prompt_data.inpaint_params = statusData.inpaint_params;
-        }
+     // Update main task object with final details when SUCCESS is reached,
+     // using the data from the latest_api_response stored above.
+    if (statusEntry.status === 'SUCCESS' && taskData[taskId].latest_api_response) {
+        const finalData = taskData[taskId].latest_api_response;
+        taskData[taskId].created_at = finalData.created_at; // Final creation time
+        taskData[taskId].song_paths = finalData.song_paths;
+        // Update prompt_data with final values from API if they differ and exist
+        const promptData = taskData[taskId].prompt_data || {};
+         if (finalData.lyrics) promptData.lyrics = finalData.lyrics; // Overwrite initial lyrics with final ones
+         if (finalData.tags) promptData.tags = finalData.tags; // Overwrite initial tags
+         if (finalData.prompt) promptData.prompt = finalData.prompt; // Overwrite initial prompt
+         if (finalData.seed) promptData.seed = finalData.seed;
+         if (finalData.extend_params) promptData.extend_params = finalData.extend_params;
+         if (finalData.inpaint_params) promptData.inpaint_params = finalData.inpaint_params;
+         taskData[taskId].prompt_data = promptData; // Ensure updates are saved back
 
     } else if (statusEntry.status === 'FAILURE') {
-         taskData[taskId].error_message = statusData.error_message;
+         taskData[taskId].error_message = statusEntry.error_message; // Store final error message
     }
+     else if (statusEntry.status === 'TIMEOUT') {
+        taskData[taskId].error_message = statusEntry.error_message; // Store timeout message
+     }
 }
 
+
 // --- Add Song to Gallery ---
-function addSongToGallery(apiResponseData, taskId) {
-    const task = taskData[taskId];
-    if (!task || !apiResponseData.song_paths || apiResponseData.song_paths.length === 0) {
-        console.warn(`Cannot add song to gallery for task ${taskId}. Missing data.`);
+function addSongToGallery(finalApiResponseData, taskId) {
+    const task = taskData[taskId]; // Get our stored initial data + history
+    if (!task || !finalApiResponseData || finalApiResponseData.status !== 'SUCCESS' || !finalApiResponseData.song_paths || finalApiResponseData.song_paths.length === 0) {
+        console.warn(`Cannot add song to gallery for task ${taskId}. Missing data or task did not succeed.`);
         return;
     }
 
-    // Check if already added (can happen if status is checked multiple times after success)
+    // Check if already added
     if (generatedSongs.some(song => song.task_id === taskId)) {
          console.log(`Song for task ${taskId} already in gallery.`);
+         renderGallery(); // Re-render in case data was updated (e.g., final tags/lyrics)
          return;
     }
 
-
-    // Create a song object for the gallery (using stored + API data)
-    // Assuming single song generation for simplicity here, take first path
+    // Create a song object for the gallery using FINAL data from API where available,
+    // falling back to initial prompt_data if needed.
     const song = {
-        id: apiResponseData.id || taskId, // Use API ID if available
+        id: finalApiResponseData.id || taskId, // Use API generation ID
         task_id: taskId,
-        title: task.prompt_data?.prompt || `Generated Song ${taskId.substring(0, 6)}`, // Use prompt or partial task ID
-        audio_url: apiResponseData.song_paths[0],
-        // Use final data from API response if available, fallback to stored prompt_data
-        tags: apiResponseData.tags || task.prompt_data?.tags || [],
-        lyrics: apiResponseData.lyrics || task.prompt_data?.lyrics || '',
-        prompt: apiResponseData.prompt || task.prompt_data?.prompt || '', // Stored prompt
-        created_at: apiResponseData.created_at || new Date().toISOString(),
-        status_history: task.status_history || [],
-        prompt_data: task.prompt_data || {}
+        // Title logic is handled in renderGallery based on available data
+        audio_url: finalApiResponseData.song_paths[0], // Assuming first song if multiple generated
+        // Use final API data preferentially
+        tags: finalApiResponseData.tags || task.prompt_data?.tags || [],
+        lyrics: finalApiResponseData.lyrics || task.prompt_data?.lyrics || '',
+        prompt: finalApiResponseData.prompt || task.prompt_data?.prompt || '',
+        created_at: finalApiResponseData.created_at || new Date().toISOString(),
+        // Status history and prompt_data are primarily looked up via task_id in taskData
+        // but we can attach a snapshot for robustness / if taskData gets pruned.
+        status_history: [...task.status_history], // Copy history
+        prompt_data: { ...(task.prompt_data || {}) } // Copy prompt data
     };
 
-    // Add to the beginning of the array for newest first default
+    // Add to the beginning of the array
     generatedSongs.unshift(song);
 
     // Limit gallery size in memory
      if (generatedSongs.length > GALLERY_MAX_DISPLAY) {
-         generatedSongs.pop(); // Remove the oldest song
+         generatedSongs.pop(); // Remove the oldest song from the end
      }
 
 
-    console.log("Added song to gallery:", song);
+    console.log("Added song to gallery:", song.id);
     renderGallery(); // Re-render the gallery
 }
 
@@ -805,10 +978,12 @@ function addSongToGallery(apiResponseData, taskId) {
 tabButtons.forEach(button => {
     button.addEventListener('click', () => {
         const targetId = button.dataset.target;
+        // Visually switch tabs
         tabButtons.forEach(btn => btn.classList.remove('active'));
         tabContents.forEach(content => content.classList.remove('active'));
         button.classList.add('active');
-        document.getElementById(targetId).classList.add('active');
+        const targetContent = document.getElementById(targetId);
+        if (targetContent) targetContent.classList.add('active');
     });
 });
 
@@ -821,7 +996,9 @@ function handleOutputFormatChange(formatSelectId, bitRateSelectId) {
     const updateBitrateState = () => {
         const selectedFormat = formatSelect.value;
         bitRateSelect.disabled = !['mp3', 'm4a'].includes(selectedFormat);
-        if (bitRateSelect.disabled) bitRateSelect.value = '';
+        if (bitRateSelect.disabled) {
+             bitRateSelect.value = ''; // Reset value if disabled
+        }
     };
     formatSelect.addEventListener('change', updateBitrateState);
     updateBitrateState(); // Initial check
@@ -831,259 +1008,242 @@ handleOutputFormatChange('extend-output-format', 'extend-output-bit-rate');
 handleOutputFormatChange('inpaint-output-format', 'inpaint-output-bit-rate');
 
 // Handle Audio Source Selection (URL vs Upload)
-function handleAudioSourceChange(sourceSelectId, urlGroupId, uploadGroupId) {
+function handleAudioSourceChange(sourceSelectId, urlGroupId, uploadGroupId, urlInputId, fileInputId) {
     const sourceSelect = document.getElementById(sourceSelectId);
     const urlGroup = document.getElementById(urlGroupId);
     const uploadGroup = document.getElementById(uploadGroupId);
-    if (!sourceSelect || !urlGroup || !uploadGroup) return;
+    const urlInput = document.getElementById(urlInputId);
+    const fileInput = document.getElementById(fileInputId);
+
+    if (!sourceSelect || !urlGroup || !uploadGroup || !urlInput || !fileInput) return;
 
     const updateSourceDisplay = () => {
         const isUrl = sourceSelect.value === 'url';
         urlGroup.style.display = isUrl ? 'block' : 'none';
         uploadGroup.style.display = isUrl ? 'none' : 'block';
-         // Make URL/File input required/not required based on selection
-        urlGroup.querySelector('input')?.toggleAttribute('required', isUrl);
-        uploadGroup.querySelector('input')?.toggleAttribute('required', !isUrl);
+        urlInput.required = isUrl;
+        fileInput.required = !isUrl;
+        // Clear the input that is not selected to avoid accidental submission
+        if (isUrl) fileInput.value = '';
+        else urlInput.value = '';
     };
     sourceSelect.addEventListener('change', updateSourceDisplay);
     updateSourceDisplay(); // Initial state
 }
-handleAudioSourceChange('extend-audio-source', 'extend-audio-url-group', 'extend-audio-upload-group');
-handleAudioSourceChange('inpaint-audio-source', 'inpaint-audio-url-group', 'inpaint-audio-upload-group');
+handleAudioSourceChange('extend-audio-source', 'extend-audio-url-group', 'extend-audio-upload-group', 'extend-audio-url', 'extend-audio-file');
+handleAudioSourceChange('inpaint-audio-source', 'inpaint-audio-url-group', 'inpaint-audio-upload-group', 'inpaint-audio-url', 'inpaint-audio-file');
+
+// --- Payload Construction Helper ---
+function buildPayload(formId, type) {
+    const form = document.getElementById(formId);
+    if (!form) return null;
+
+    const payload = {};
+
+    // Common fields
+    payload.instrumental = form.querySelector(`#${type}-instrumental`)?.checked || false;
+    payload.prompt_strength = parseFloat(form.querySelector(`#${type}-prompt-strength`)?.value) || DEFAULT_PROMPT_STRENGTH;
+    payload.seed = parseInt(form.querySelector(`#${type}-seed`)?.value) || null;
+    payload.webhook_url = form.querySelector(`#${type}-webhook-url`)?.value || null;
+    payload.num_songs = parseInt(form.querySelector(`#${type}-num-songs`)?.value) || DEFAULT_NUM_SONGS;
+    payload.output_format = form.querySelector(`#${type}-output-format`)?.value || DEFAULT_OUTPUT_FORMAT;
+    const bitRateVal = form.querySelector(`#${type}-output-bit-rate`)?.value;
+    payload.output_bit_rate = bitRateVal ? parseInt(bitRateVal) : null;
+
+    // Content fields (tags, lyrics, prompt)
+    const tags = parseTags(form.querySelector(`#${type}-tags`)?.value || '');
+    const lyrics = form.querySelector(`#${type}-lyrics`)?.value || null;
+    const prompt = form.querySelector(`#${type}-prompt`)?.value || null;
+
+    const contentParams = {};
+    if (tags.length > 0) contentParams.tags = tags;
+    if (lyrics) contentParams.lyrics = lyrics;
+    if (prompt) contentParams.prompt = prompt;
+
+    // Apply API rules for content params
+    if (payload.instrumental) {
+        // Instrumental: No lyrics. Only one of tags or prompt.
+        delete contentParams.lyrics;
+        if (contentParams.tags && contentParams.prompt) {
+            // Prioritize prompt for instrumental if both provided
+            console.warn("Instrumental generation: Both tags and prompt provided. Using prompt only.");
+            delete contentParams.tags;
+        }
+        // If neither tags nor prompt provided for instrumental, that's okay.
+    } else {
+        // Not instrumental: Need at least one. Max two. Lyrics required for inpaint.
+        if (type === 'inpaint') {
+            if (!contentParams.lyrics) {
+                throw new Error("Lyrics are required for inpainting.");
+            }
+             // For inpaint, API requires lyrics. Can also have tags OR prompt.
+             if (contentParams.tags && contentParams.prompt) {
+                 // Prioritize prompt if both provided alongside lyrics
+                 console.warn("Inpainting: Both tags and prompt provided with lyrics. Using prompt and lyrics.");
+                 delete contentParams.tags;
+             }
+             // If only lyrics provided, that's okay for inpaint.
+
+        } else { // Generate or Extend (non-instrumental)
+            const providedContentKeys = Object.keys(contentParams);
+            if (providedContentKeys.length === 0) {
+                throw new Error("Please provide at least one of: Tags, Lyrics, or Prompt.");
+            }
+            if (providedContentKeys.length > MAX_CONTENT_PARAMS) {
+                 console.warn(`Cannot provide ${providedContentKeys.length} content params (limit ${MAX_CONTENT_PARAMS}). Prioritizing based on config.`);
+                 const paramsToSend = {};
+                 let count = 0;
+                 for (const key of GENERATION_PARAM_PRIORITY) {
+                     if (contentParams[key]) {
+                         paramsToSend[key] = contentParams[key];
+                         count++;
+                         if (count >= MAX_CONTENT_PARAMS) break;
+                     }
+                 }
+                 Object.assign(payload, paramsToSend); // Add prioritized params
+            } else {
+                 Object.assign(payload, contentParams); // Add all provided params (1 or 2)
+            }
+        }
+    }
+     // Add content params determined above (unless already added in the priority logic)
+     if (!payload.tags && !payload.lyrics && !payload.prompt) {
+        Object.assign(payload, contentParams);
+     }
+
+
+    // Type-specific fields
+    if (type === 'extend') {
+        payload.side = form.querySelector('#extend-side')?.value;
+        const extendDuration = parseFloat(form.querySelector('#extend-duration')?.value);
+         if (isNaN(extendDuration) || extendDuration <= 0 || extendDuration > 85.0) {
+            throw new Error("Extend Duration must be a number between 0 (exclusive) and 85.0 seconds.");
+         }
+         payload.extend_duration = extendDuration;
+        payload.crop_duration = parseFloat(form.querySelector('#extend-crop-duration')?.value) || 0.0;
+    } else if (type === 'inpaint') {
+        const start = parseFloat(form.querySelector('#inpaint-sections-start')?.value);
+        const end = parseFloat(form.querySelector('#inpaint-sections-end')?.value);
+        if (isNaN(start) || isNaN(end) || start < 0 || end <= start) {
+            throw new Error("Please enter valid start and end times (seconds, end > start).");
+        }
+        payload.sections = [[start, end]]; // API expects array of [start, end] arrays
+        payload.selection_crop = form.querySelector('#inpaint-selection-crop')?.checked || false;
+         // Lyrics already handled in content param logic above for inpaint
+    }
+
+
+    // Audio source (Extend/Inpaint)
+     if (type === 'extend' || type === 'inpaint') {
+         const audioSource = form.querySelector(`#${type}-audio-source`)?.value;
+         const audioUrlInput = form.querySelector(`#${type}-audio-url`);
+         const audioFileInput = form.querySelector(`#${type}-audio-file`);
+
+         if (audioSource === 'url') {
+             if (!audioUrlInput?.value) throw new Error("Audio URL is required.");
+             payload.audio_url = audioUrlInput.value;
+         } else if (audioSource === 'upload') {
+             if (!audioFileInput?.files?.length) throw new Error("Audio File is required.");
+             // Base64 reading needs to happen asynchronously *before* this function returns
+             // So, we return a placeholder/signal here, and handle async read in the event listener.
+              payload.audio_base64_placeholder = audioFileInput.files[0]; // Store the File object
+         } else {
+            throw new Error("Invalid audio source selected.");
+         }
+     }
+
+
+    // Remove null/empty optional values before sending
+    Object.keys(payload).forEach(key => {
+        if (payload[key] === null || payload[key] === '') {
+             // Keep crop_duration=0, selection_crop=false, instrumental=false if explicitly set/defaulted
+             const keepFalsey = ['crop_duration', 'selection_crop', 'instrumental'];
+             if (!keepFalsey.includes(key)) {
+                 delete payload[key];
+             }
+        }
+    });
+
+    return payload;
+}
+
 
 // Generate Form Submission
 generateForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const outputElement = generateResponseOutput;
+    setFormEnabled(generateForm, false); // Disable button
 
-    const tags = parseTags(document.getElementById('generate-tags').value);
-    const lyrics = document.getElementById('generate-lyrics').value || null;
-    const prompt = document.getElementById('generate-prompt').value || null;
-    const instrumental = document.getElementById('generate-instrumental').checked;
-
-    const payload = {
-        instrumental: instrumental,
-        prompt_strength: parseFloat(document.getElementById('generate-prompt-strength').value) || DEFAULT_PROMPT_STRENGTH,
-        seed: parseInt(document.getElementById('generate-seed').value) || null,
-        webhook_url: document.getElementById('generate-webhook-url').value || null,
-        num_songs: parseInt(document.getElementById('generate-num-songs').value) || DEFAULT_NUM_SONGS,
-        output_format: document.getElementById('generate-output-format').value || DEFAULT_OUTPUT_FORMAT,
-        output_bit_rate: parseInt(document.getElementById('generate-output-bit-rate').value) || null
-    };
-
-    // Apply priority logic for tags/lyrics/prompt
-    let paramsCount = 0;
-    for (const param of GENERATION_PARAM_PRIORITY) {
-        if (paramsCount >= MAX_CONTENT_PARAMS) break;
-        if (param === "tags" && tags.length > 0) { payload.tags = tags; paramsCount++; }
-        else if (param === "lyrics" && lyrics) { payload.lyrics = lyrics; paramsCount++; }
-        else if (param === "prompt" && prompt) { payload.prompt = prompt; paramsCount++; }
+    try {
+        const payload = buildPayload('generate-form', 'generate');
+        // No async audio handling needed for generate
+        await submitTask('generate', payload, outputElement, generateForm);
+    } catch (error) {
+        displayError(outputElement, error);
+        setFormEnabled(generateForm, true); // Re-enable on build error
     }
-
-     // Ensure *something* is provided if not instrumental
-    if (!instrumental && !payload.tags && !payload.lyrics && !payload.prompt) {
-         alert("Please provide at least one of: Tags, Lyrics, or Prompt for non-instrumental generation.");
-         return;
-    }
-    // If instrumental, ensure no lyrics are sent
-    if (instrumental && payload.lyrics) {
-        delete payload.lyrics;
-    }
-    // If instrumental, only tags or prompt should be set (API rule)
-    if (instrumental && payload.tags && payload.prompt) {
-         // Keep only one based on some implicit priority (e.g., keep prompt, remove tags)
-         delete payload.tags;
-         console.warn("Instrumental generation: Both tags and prompt provided. Using prompt only.");
-    }
-
-
-    // Remove null/empty optional values before sending
-    Object.keys(payload).forEach(key => {
-        if (payload[key] === null || payload[key] === '') delete payload[key];
-    });
-
-    submitTask('generate', payload, outputElement, generateForm);
+     // submitTask handles re-enabling on API call completion/error
 });
 
 // Extend Form Submission
 extendForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const outputElement = extendResponseOutput;
-    setFormEnabled(extendForm, false); // Disable button early
-
-    const audioSource = document.getElementById('extend-audio-source').value;
-    const audioUrlInput = document.getElementById('extend-audio-url');
-    const audioFileInput = document.getElementById('extend-audio-file');
-    let audioData = {};
+    setFormEnabled(extendForm, false);
 
     try {
-        outputElement.textContent = 'Preparing audio...';
-        if (audioSource === 'url') {
-            if (!audioUrlInput.value) throw new Error("Audio URL is required.");
-            audioData.audio_url = audioUrlInput.value;
-        } else {
-            if (!audioFileInput.files?.length) throw new Error("Audio File is required.");
-            outputElement.textContent = 'Reading audio file...';
-            audioData.audio_base64 = await readFileAsBase64(audioFileInput.files[0]);
-             // Check file size (approximate, base64 is ~33% larger)
-             const fileSizeMB = (audioData.audio_base64.length * 0.75) / (1024 * 1024);
-             if (fileSizeMB > 40) {
-                 throw new Error(`File size (${fileSizeMB.toFixed(1)}MB) exceeds 40MB limit after Base64 encoding.`);
+        const payload = buildPayload('extend-form', 'extend');
+
+        // Handle async Base64 read if file upload was selected
+        if (payload.audio_base64_placeholder) {
+             outputElement.textContent = 'Reading audio file...';
+             const fileToRead = payload.audio_base64_placeholder;
+             delete payload.audio_base64_placeholder; // Remove placeholder
+             try {
+                 payload.audio_base64 = await readFileAsBase64(fileToRead);
+             } catch (readError) {
+                 throw readError; // Propagate file read/size error
              }
         }
+
+        await submitTask('extend', payload, outputElement, extendForm);
     } catch (error) {
         displayError(outputElement, error);
-        setFormEnabled(extendForm, true);
-        return;
+        setFormEnabled(extendForm, true); // Re-enable on build/read error
     }
-
-    const tags = parseTags(document.getElementById('extend-tags').value);
-    const lyrics = document.getElementById('extend-lyrics').value || null;
-    const prompt = document.getElementById('extend-prompt').value || null;
-    const instrumental = document.getElementById('extend-instrumental').checked;
-    const extendDuration = parseFloat(document.getElementById('extend-duration').value);
-
-    if (isNaN(extendDuration) || extendDuration <= 0 || extendDuration > 85.0) {
-        alert("Extend Duration must be a number between 0 (exclusive) and 85.0 seconds.");
-        setFormEnabled(extendForm, true); return;
-    }
-
-
-    const payload = {
-        ...audioData,
-        instrumental: instrumental,
-        prompt_strength: parseFloat(document.getElementById('extend-prompt-strength').value) || DEFAULT_PROMPT_STRENGTH,
-        seed: parseInt(document.getElementById('extend-seed').value) || null,
-        webhook_url: document.getElementById('extend-webhook-url').value || null,
-        num_songs: parseInt(document.getElementById('extend-num-songs').value) || DEFAULT_NUM_SONGS,
-        output_format: document.getElementById('extend-output-format').value || DEFAULT_OUTPUT_FORMAT,
-        output_bit_rate: parseInt(document.getElementById('extend-output-bit-rate').value) || null,
-        side: document.getElementById('extend-side').value,
-        extend_duration: extendDuration,
-        crop_duration: parseFloat(document.getElementById('extend-crop-duration').value) || 0.0
-    };
-
-    // Apply priority logic for tags/lyrics/prompt
-    let paramsCount = 0;
-    for (const param of GENERATION_PARAM_PRIORITY) {
-        if (paramsCount >= MAX_CONTENT_PARAMS) break;
-        if (param === "tags" && tags.length > 0) { payload.tags = tags; paramsCount++; }
-        else if (param === "lyrics" && lyrics) { payload.lyrics = lyrics; paramsCount++; }
-        else if (param === "prompt" && prompt) { payload.prompt = prompt; paramsCount++; }
-    }
-
-     if (!instrumental && !payload.tags && !payload.lyrics && !payload.prompt) {
-         alert("Please provide at least one of: Tags, Lyrics, or Prompt for non-instrumental extension.");
-         setFormEnabled(extendForm, true); return;
-    }
-     if (instrumental && payload.lyrics) { delete payload.lyrics; }
-      if (instrumental && payload.tags && payload.prompt) { delete payload.tags; }
-
-
-    Object.keys(payload).forEach(key => {
-        if (payload[key] === null || payload[key] === '') {
-            // Don't delete crop_duration if empty, default is 0.0 handled by API or initial value
-            if (key !== 'crop_duration') delete payload[key];
-        }
-    });
-
-    // Pass form element for re-enabling button
-    submitTask('extend', payload, outputElement, extendForm);
+     // submitTask handles re-enabling on API call completion/error
 });
+
 
 // Inpaint Form Submission
 inpaintForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const outputElement = inpaintResponseOutput;
-     setFormEnabled(inpaintForm, false); // Disable button early
+    setFormEnabled(inpaintForm, false);
 
+    try {
+        const payload = buildPayload('inpaint-form', 'inpaint');
 
-    const audioSource = document.getElementById('inpaint-audio-source').value;
-    const audioUrlInput = document.getElementById('inpaint-audio-url');
-    const audioFileInput = document.getElementById('inpaint-audio-file');
-    let audioData = {};
-
-     try {
-        outputElement.textContent = 'Preparing audio...';
-        if (audioSource === 'url') {
-            if (!audioUrlInput.value) throw new Error("Audio URL is required.");
-            audioData.audio_url = audioUrlInput.value;
-        } else {
-            if (!audioFileInput.files?.length) throw new Error("Audio File is required.");
-            outputElement.textContent = 'Reading audio file...';
-            audioData.audio_base64 = await readFileAsBase64(audioFileInput.files[0]);
-             const fileSizeMB = (audioData.audio_base64.length * 0.75) / (1024 * 1024);
-             if (fileSizeMB > 40) {
-                 throw new Error(`File size (${fileSizeMB.toFixed(1)}MB) exceeds 40MB limit after Base64 encoding.`);
+        // Handle async Base64 read if file upload was selected
+        if (payload.audio_base64_placeholder) {
+             outputElement.textContent = 'Reading audio file...';
+             const fileToRead = payload.audio_base64_placeholder;
+             delete payload.audio_base64_placeholder; // Remove placeholder
+              try {
+                 payload.audio_base64 = await readFileAsBase64(fileToRead);
+             } catch (readError) {
+                 throw readError; // Propagate file read/size error
              }
         }
+
+        await submitTask('inpaint', payload, outputElement, inpaintForm);
     } catch (error) {
         displayError(outputElement, error);
-        setFormEnabled(inpaintForm, true);
-        return;
+        setFormEnabled(inpaintForm, true); // Re-enable on build/read error
     }
-
-
-    const start = parseFloat(document.getElementById('inpaint-sections-start').value);
-    const end = parseFloat(document.getElementById('inpaint-sections-end').value);
-    const lyrics = document.getElementById('inpaint-lyrics').value; // Required by API
-
-    if (isNaN(start) || isNaN(end) || start < 0 || end <= start) {
-        alert("Please enter valid start and end times (seconds, end > start).");
-        setFormEnabled(inpaintForm, true); return;
-    }
-    if (!lyrics) {
-        alert("Lyrics are required for inpainting.");
-        setFormEnabled(inpaintForm, true); return;
-    }
-
-    const tags = parseTags(document.getElementById('inpaint-tags').value);
-    const prompt = document.getElementById('inpaint-prompt').value || null;
-    const instrumental = document.getElementById('inpaint-instrumental').checked;
-
-    const payload = {
-        ...audioData,
-        lyrics: lyrics, // Required
-        instrumental: instrumental,
-        prompt_strength: parseFloat(document.getElementById('inpaint-prompt-strength').value) || DEFAULT_PROMPT_STRENGTH,
-        seed: parseInt(document.getElementById('inpaint-seed').value) || null,
-        webhook_url: document.getElementById('inpaint-webhook-url').value || null,
-        num_songs: parseInt(document.getElementById('inpaint-num-songs').value) || DEFAULT_NUM_SONGS,
-        output_format: document.getElementById('inpaint-output-format').value || DEFAULT_OUTPUT_FORMAT,
-        output_bit_rate: parseInt(document.getElementById('inpaint-output-bit-rate').value) || null,
-        sections: [[start, end]], // API expects array of [start, end] arrays
-        selection_crop: document.getElementById('inpaint-selection-crop').checked
-    };
-
-     // API: "must provide at least one of tags, lyrics, or prompt" - lyrics is always provided here.
-     // API: "If tags or lyrics is left blank, then it will be generated by AI based on the prompt"
-     // API: "Providing only lyrics or tags (without a prompt) is not supported" - No, this seems contradictory/unclear for inpaint where lyrics ARE required. Let's assume lyrics + (tags OR prompt) OR just lyrics is ok.
-     // Let's prioritize prompt over tags if both are given, alongside the required lyrics.
-    if (prompt) {
-        payload.prompt = prompt;
-        if (tags.length > 0) {
-            console.warn("Inpainting: Both prompt and tags provided. Using prompt with lyrics.");
-        }
-    } else if (tags.length > 0) {
-        payload.tags = tags;
-    }
-    // If neither prompt nor tags, we just send the required lyrics.
-
-     // If instrumental, ensure lyrics are still sent (API requires them for inpaint) but maybe clear prompt/tags? Docs are unclear here. Let's send lyrics regardless.
-     if (instrumental) {
-         console.warn("Instrumental inpainting selected, but lyrics are still required and sent by the API definition.");
-         // Decide whether to remove prompt/tags for instrumental inpaint. Let's keep them for now as API might use them for style.
-          // if (payload.prompt) delete payload.prompt;
-          // if (payload.tags) delete payload.tags;
-     }
-
-
-    Object.keys(payload).forEach(key => {
-        if (payload[key] === null || payload[key] === '') delete payload[key];
-    });
-
-    submitTask('inpaint', payload, outputElement, inpaintForm);
+    // submitTask handles re-enabling on API call completion/error
 });
+
 
 // Status Checking Form
 statusForm.addEventListener('submit', (e) => {
@@ -1093,15 +1253,18 @@ statusForm.addEventListener('submit', (e) => {
         alert("Please enter a Task ID.");
         return;
     }
-    // Stop any previous polling first
-    // stopStatusPolling(taskId); // Let startStatusPolling handle overlaps
+    // Stop any previous polling for *this specific task ID* if it exists
+    // stopStatusPolling(taskId); // Let startStatusPolling handle overlaps correctly
 
-    // Clear previous display for the *new* task ID being checked
+    // Clear previous display *before* starting new poll/check
     statusResponseOutput.textContent = 'Requesting status...';
     statusUpdatesDiv.innerHTML = '';
     songLinksDiv.innerHTML = '';
 
-    startStatusPolling(taskId); // Start polling for the entered task ID
+    // Start polling or perform a single forced check
+    startStatusPolling(taskId); // startStatusPolling will call checkStatus immediately
+    // Alternatively, for a single check without polling:
+    // checkStatus(taskId, true);
 });
 
 // Gallery Refresh and Sort
@@ -1112,14 +1275,14 @@ gallerySortSelect.addEventListener('change', renderGallery);
 // --- Initial Setup ---
 function initializeApp() {
     // Activate the first tab
-    if (tabButtons.length > 0) tabButtons[0].classList.add('active');
-    if (tabContents.length > 0) tabContents[0].classList.add('active');
+    if (tabButtons.length > 0) tabButtons[0].click(); // Simulate click to ensure handler runs
 
     // Configure attribution link
     configureAttributionLink();
 
-    // Initial gallery render (will show empty message)
-    renderGallery();
+    // Initial gallery render (will show empty message or loading)
+    galleryContainer.innerHTML = `<div class="gallery-loading">${GALLERY_LOADING_TEXT}</div>`;
+    renderGallery(); // Render immediately (might show empty)
 
     // Setup detailed view modal if enabled
     if (GALLERY_ENABLE_DETAILED_VIEW) {
@@ -1133,38 +1296,59 @@ function configureAttributionLink() {
     const link = document.getElementById('attribution-link');
     if (!link) return;
 
-    link.innerHTML = ''; // Clear existing
+    link.innerHTML = ''; // Clear existing content
 
+    // Create logo image
     const logo = document.createElement('img');
-    logo.src = '/sonauto.png'; // Assuming asset path is correct
+    logo.src = '/sonauto.png'; // Path to the asset
     logo.alt = 'Sonauto Logo';
     logo.style.width = `${ATTRIBUTION_LOGO_WIDTH}px`;
     logo.style.height = 'auto';
     logo.style.marginRight = `${ATTRIBUTION_LOGO_MARGIN}px`;
+    logo.style.verticalAlign = 'middle'; // Helps align with text
 
+    // Create text span
     const text = document.createElement('span');
     text.textContent = ATTRIBUTION_TEXT;
+    text.style.verticalAlign = 'middle';
 
+    // Append logo and text
     link.appendChild(logo);
     link.appendChild(text);
 
-    // Apply styles from config
-    link.style.backgroundColor = ATTRIBUTION_BACKGROUND_COLOR;
-    link.style.color = ATTRIBUTION_TEXT_COLOR;
-    link.style.fontSize = `${ATTRIBUTION_FONT_SIZE}px`;
-    link.style.padding = ATTRIBUTION_PADDING;
-    link.style.borderRadius = `${ATTRIBUTION_BORDER_RADIUS}px`;
-    link.style.border = `${ATTRIBUTION_BORDER_WIDTH}px solid ${ATTRIBUTION_BORDER_COLOR}`;
-    link.style.top = `${ATTRIBUTION_TOP_POSITION}px`;
-    link.style.right = `${ATTRIBUTION_RIGHT_POSITION}px`;
-    // Ensure other position properties are unset if needed
-    link.style.position = 'fixed';
-    link.style.zIndex = '1000';
-    link.style.display = 'inline-flex';
-    link.style.alignItems = 'center';
-    link.style.textDecoration = 'none';
+    // Apply styles from config using CSS properties
+    Object.assign(link.style, {
+        backgroundColor: ATTRIBUTION_BACKGROUND_COLOR,
+        color: ATTRIBUTION_TEXT_COLOR,
+        fontSize: `${ATTRIBUTION_FONT_SIZE}px`,
+        padding: ATTRIBUTION_PADDING,
+        borderRadius: `${ATTRIBUTION_BORDER_RADIUS}px`,
+        border: `${ATTRIBUTION_BORDER_WIDTH}px solid ${ATTRIBUTION_BORDER_COLOR}`,
+        position: 'fixed',
+        top: `${ATTRIBUTION_TOP_POSITION}px`,
+        right: `${ATTRIBUTION_RIGHT_POSITION}px`,
+        zIndex: '1000',
+        display: 'inline-flex', // Use flex for alignment
+        alignItems: 'center',    // Center items vertically
+        textDecoration: 'none',
+        boxShadow: '0 2px 5px rgba(0, 0, 0, 0.2)',
+        transition: 'all 0.3s ease'
+    });
+
+     // Add hover effect via JS (or preferably CSS if :hover is sufficient)
+     link.onmouseover = () => {
+        link.style.backgroundColor = '#333'; // Example hover color
+        link.style.transform = 'translateY(-2px)';
+        link.style.boxShadow = '0 4px 8px rgba(0, 0, 0, 0.3)';
+     };
+     link.onmouseout = () => {
+        link.style.backgroundColor = ATTRIBUTION_BACKGROUND_COLOR; // Revert to original
+        link.style.transform = 'translateY(0px)';
+        link.style.boxShadow = '0 2px 5px rgba(0, 0, 0, 0.2)';
+     };
 }
 
 
 // --- Run Initialization ---
-initializeApp();
+// Use DOMContentLoaded to ensure all elements are available
+document.addEventListener('DOMContentLoaded', initializeApp);

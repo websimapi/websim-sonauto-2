@@ -21,31 +21,31 @@ export const POLLING_INTERVAL_MS = 3000; // 3 seconds
 export const MAX_POLLING_ATTEMPTS = 100; // 100 attempts * 3s = 300s = 5 minutes timeout
 
 /* @tweakable Title to display for the gallery section */
-export const GALLERY_TITLE = "Generated Music Gallery (This Session)"; /* @tweakable Updated title */
+export const GALLERY_TITLE = "Generated Music Gallery (This Session)";
 
 /* @tweakable Max number of songs to display in the gallery */
 export const GALLERY_MAX_DISPLAY = 20;
 
 /* @tweakable Sort gallery by newest first */
-export const GALLERY_SORT_NEWEST_FIRST = true;
+export const GALLERY_SORT_NEWEST_FIRST = true; // Note: Sorting UI uses select value, not this directly
 
 /* @tweakable Enable detailed song view when clicked */
 export const GALLERY_ENABLE_DETAILED_VIEW = true;
 
 /* @tweakable Height of the detailed view modal (in px) */
-export const DETAILED_VIEW_HEIGHT = 550; /* @tweakable Increased height slightly */
+export const DETAILED_VIEW_HEIGHT = 550;
 
 /* @tweakable Width of the detailed view modal (in px) */
-export const DETAILED_VIEW_WIDTH = 650; /* @tweakable Increased width slightly */
+export const DETAILED_VIEW_WIDTH = 650;
 
 /* @tweakable Background color for the modal overlay */
-export const MODAL_OVERLAY_BACKGROUND = "rgba(0, 0, 0, 0.75)"; /* @tweakable Slightly darker overlay */
+export const MODAL_OVERLAY_BACKGROUND = "rgba(0, 0, 0, 0.75)";
 
 /* @tweakable Border radius for the modal content (in px) */
 export const MODAL_CONTENT_BORDER_RADIUS = 8;
 
 /* @tweakable Font size for the modal close button (in px) */
-export const MODAL_CLOSE_BUTTON_SIZE = 28; /* @tweakable Slightly larger close button */
+export const MODAL_CLOSE_BUTTON_SIZE = 28;
 
 /* @tweakable Animation duration for modal transitions (in ms) */
 export const MODAL_ANIMATION_DURATION = 300;
@@ -62,8 +62,8 @@ export const DEFAULT_TAGS = ["sonauto", "ai-generated"];
 /* @tweakable Priority order for generation parameters (tags, lyrics, prompt) */
 export const GENERATION_PARAM_PRIORITY = ["lyrics", "prompt", "tags"];
 
-/* @tweakable Maximum number of content parameters to include in API calls */
-export const MAX_CONTENT_PARAMS = 2;
+/* @tweakable Maximum number of content parameters (tags, lyrics, prompt) to include in API calls */
+export const MAX_CONTENT_PARAMS = 2; // API limitation: cannot provide all three
 
 /* @tweakable Attribution link text */
 export const ATTRIBUTION_TEXT = "Powered by Sonauto";
@@ -78,7 +78,7 @@ export const ATTRIBUTION_TEXT_COLOR = "white";
 export const ATTRIBUTION_FONT_SIZE = 14;
 
 /* @tweakable Attribution link padding (use CSS units like px, em) */
-export const ATTRIBUTION_PADDING = "8px 15px"; /* @tweakable Adjusted padding for inline logo */
+export const ATTRIBUTION_PADDING = "8px 15px";
 
 /* @tweakable Attribution link border radius (in px) */
 export const ATTRIBUTION_BORDER_RADIUS = 4;
@@ -105,16 +105,23 @@ export const ATTRIBUTION_LOGO_MARGIN = 8;
 export const STORE_STATUS_HISTORY = true;
 
 /* @tweakable Maximum number of status entries to store per song in memory */
-export const MAX_STATUS_HISTORY = 25; /* @tweakable Increased max history slightly */
+export const MAX_STATUS_HISTORY = 25;
 
 /* @tweakable Whether to store prompt data with songs in memory */
 export const STORE_PROMPT_DATA = true;
 
 /* @tweakable What prompt data to include in memory entries */
-export const PROMPT_DATA_FIELDS = ["tags", "prompt", "lyrics", "instrumental", "prompt_strength", "seed", "output_format", "output_bit_rate", "extend_params", "inpaint_params"]; /* @tweakable Added extend/inpaint params */
+export const PROMPT_DATA_FIELDS = [
+    "tags", "prompt", "lyrics", "instrumental", "prompt_strength", "seed",
+    "output_format", "output_bit_rate", "side", "extend_duration", "crop_duration",
+    "sections", "selection_crop", "audio_url", "num_songs" // Keep track of original inputs
+];
 
-/* @tweakable Text shown while gallery songs are loading (less relevant now) */
+/* @tweakable Text shown while gallery songs are loading */
 export const GALLERY_LOADING_TEXT = "Loading songs...";
 
 /* @tweakable Text shown in gallery when no songs are available */
 export const GALLERY_EMPTY_TEXT = "No songs generated yet in this session.";
+
+/* @tweakable File size limit (in MB) for Base64 audio upload */
+export const MAX_UPLOAD_SIZE_MB = 40;
