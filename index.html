@@ -18,6 +18,10 @@
     <div class="container">
         <h1>Sonauto API Showcase (Direct Frontend)</h1>
 
+        <div class="warning" style="background-color: #fff3cd; border: 1px solid #ffeeba; color: #856404; padding: 15px; margin-bottom: 20px; border-radius: 4px;">
+            <strong>Important Note:</strong> Direct browser calls to the Sonauto API (<code>https://api.sonauto.ai</code>) may be blocked by your browser's CORS policy. The Sonauto API server must be configured to send the correct <code>Access-Control-Allow-Origin</code> headers to allow requests directly from this web page. If you encounter CORS errors, a backend proxy server may be required to forward requests to the Sonauto API.
+        </div>
+
         <section id="authentication">
             <h2>Authentication</h2>
             <label for="api-key">API Key:</label>

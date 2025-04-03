@@ -1,6 +1,7 @@
 // Import config values - Adjusted for direct API usage
 import {
-    SONAUTO_API_BASE_URL, DEFAULT_PROMPT_STRENGTH, POLLING_INTERVAL_MS, MAX_POLLING_ATTEMPTS,
+    SONAUTO_API_BASE_URL, PROXY_URL, // Added PROXY_URL
+    DEFAULT_PROMPT_STRENGTH, POLLING_INTERVAL_MS, MAX_POLLING_ATTEMPTS,
     DEFAULT_NUM_SONGS, DEFAULT_OUTPUT_FORMAT, GALLERY_TITLE, GALLERY_MAX_DISPLAY,
     /* GALLERY_SORT_NEWEST_FIRST - this is handled by the select value */
     GALLERY_ENABLE_DETAILED_VIEW, DETAILED_VIEW_HEIGHT,
@@ -508,13 +509,32 @@ async function callSonautoApi(endpoint, method = 'GET', payload = null) {
         throw new Error("API Key is missing.");
     }
 
-    const url = `${SONAUTO_API_BASE_URL}${endpoint}`;
+    // *** CORS Explanation ***
+    // Direct calls from a browser ('https://<your-origin>') to a different domain ('https://api.sonauto.ai')
+    // require the *target server* (api.sonauto.ai) to send specific CORS headers
+    // (like `Access-Control-Allow-Origin: *` or `Access-Control-Allow-Origin: https://<your-origin>`).
+    // If these headers are missing, the browser will block the request for security reasons.
+    // This is a server-side configuration issue on the Sonauto API end.
+    // A common workaround is to use a proxy server:
+    // Browser -> Your Proxy Server (same origin or CORS-enabled) -> Sonauto API
+    // The PROXY_URL config option allows specifying such a proxy.
+
+    const targetUrl = PROXY_URL
+        ? `${PROXY_URL}${endpoint}` // Route through proxy if configured
+        : `${SONAUTO_API_BASE_URL}${endpoint}`; // Call Sonauto directly otherwise
+
+    console.log(`Calling API: ${method} ${targetUrl}`);
+    console.log(PROXY_URL ? "(via Proxy)" : "(Direct Call - CORS may block)");
+
+
     const options = {
         method: method,
         headers: {
             'Authorization': apiKey,
             // Content-Type is set below only if there's a payload
+            // If using a proxy, you might need additional headers depending on its implementation
         },
+        // 'mode': 'cors' is the default. 'no-cors' prevents reading the response, making it unsuitable here.
     };
 
     if (payload && (method === 'POST' || method === 'PUT')) {
@@ -522,7 +542,7 @@ async function callSonautoApi(endpoint, method = 'GET', payload = null) {
         options.body = JSON.stringify(payload);
     }
 
-    console.log(`Calling Sonauto API: ${method} ${url}`);
+    console.log(`Calling Sonauto API: ${method} ${targetUrl}`); // Updated log to show targetUrl
     if (payload) {
         // Avoid logging full base64
         const logPayload = { ...payload };
@@ -530,8 +550,7 @@ async function callSonautoApi(endpoint, method = 'GET', payload = null) {
         console.log("Payload:", JSON.stringify(logPayload, null, 2));
     }
 
-
-    const response = await fetch(url, options);
+    const response = await fetch(targetUrl, options); // Use targetUrl
 
     if (!response.ok) {
         let errorBody = await response.text(); // Read error body as text first
@@ -615,7 +634,6 @@ async function submitTask(type, payload, outputElement, formElement) {
     }
 }
 
-
 // --- Status Polling ---
 
 function startStatusPolling(taskId) {
@@ -665,7 +683,6 @@ async function checkStatus(taskId, forceUpdateDisplay = false) {
     } else {
          console.log(`Checking status for task ${taskId} (Manual check)`);
     }
-
 
     try {
         // Use the GET /generations/{task_id} endpoint which gives full details
@@ -766,7 +783,6 @@ function updateStatusDisplay(taskId) {
          statusUpdatesDiv.innerHTML = `<p>No status updates received yet...</p>`;
      }
 
-
     // Display song links if successful
     songLinksDiv.innerHTML = ''; // Clear previous links
     if (currentStatus === 'SUCCESS' && latestApiResponse.song_paths && latestApiResponse.song_paths.length > 0) {
@@ -782,7 +798,6 @@ function updateStatusDisplay(taskId) {
         });
     }
 }
-
 
 // --- Task Data Storage (In-Memory) ---
 function storeTaskData(taskId, type, initialPayload) {
@@ -823,7 +838,6 @@ function storeTaskData(taskId, type, initialPayload) {
     // Add an initial 'SUBMITTED' status
     storeStatusUpdate(taskId, { status: 'SUBMITTED', timestamp: new Date().toISOString() });
 
-
     // Limit storage size
     const taskIds = Object.keys(taskData);
     if (taskIds.length > MAX_TASK_STORAGE) {
@@ -841,7 +855,6 @@ function storeTaskData(taskId, type, initialPayload) {
                 }
             }
         });
-
 
         if (taskData[oldestTaskId]) {
              stopStatusPolling(oldestTaskId); // Stop polling if removing active task data
@@ -861,12 +874,10 @@ function storeStatusUpdate(taskId, apiResponseData) {
         return;
     }
 
-
     // Store the latest full API response for this task
      if (taskData[taskId]) {
         taskData[taskId].latest_api_response = apiResponseData;
      }
-
 
     if (!STORE_STATUS_HISTORY || !taskData[taskId]) return; // Ensure taskData exists before accessing history
 
@@ -882,7 +893,6 @@ function storeStatusUpdate(taskId, apiResponseData) {
         // Include error message if present in the API response
         error_message: apiResponseData.error_message || null
     };
-
 
     const lastStatus = history.length > 0 ? history[history.length - 1] : null;
 
@@ -923,7 +933,6 @@ function storeStatusUpdate(taskId, apiResponseData) {
         taskData[taskId].error_message = statusEntry.error_message; // Store timeout message
      }
 }
-
 
 // --- Add Song to Gallery ---
 function addSongToGallery(finalApiResponseData, taskId) {
@@ -966,11 +975,9 @@ function addSongToGallery(finalApiResponseData, taskId) {
          generatedSongs.pop(); // Remove the oldest song from the end
      }
 
-
     console.log("Added song to gallery:", song.id);
     renderGallery(); // Re-render the gallery
 }
-
 
 // --- Event Listeners ---
 
@@ -1111,7 +1118,6 @@ function buildPayload(formId, type) {
         Object.assign(payload, contentParams);
      }
 
-
     // Type-specific fields
     if (type === 'extend') {
         payload.side = form.querySelector('#extend-side')?.value;
@@ -1132,7 +1138,6 @@ function buildPayload(formId, type) {
          // Lyrics already handled in content param logic above for inpaint
     }
 
-
     // Audio source (Extend/Inpaint)
      if (type === 'extend' || type === 'inpaint') {
          const audioSource = form.querySelector(`#${type}-audio-source`)?.value;
@@ -1152,7 +1157,6 @@ function buildPayload(formId, type) {
          }
      }
 
-
     // Remove null/empty optional values before sending
     Object.keys(payload).forEach(key => {
         if (payload[key] === null || payload[key] === '') {
@@ -1166,7 +1170,6 @@ function buildPayload(formId, type) {
 
     return payload;
 }
-
 
 // Generate Form Submission
 generateForm.addEventListener('submit', async (e) => {
@@ -1214,7 +1217,6 @@ extendForm.addEventListener('submit', async (e) => {
      // submitTask handles re-enabling on API call completion/error
 });
 
-
 // Inpaint Form Submission
 inpaintForm.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1244,7 +1246,6 @@ inpaintForm.addEventListener('submit', async (e) => {
     // submitTask handles re-enabling on API call completion/error
 });
 
-
 // Status Checking Form
 statusForm.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1270,7 +1271,6 @@ statusForm.addEventListener('submit', (e) => {
 // Gallery Refresh and Sort
 galleryRefreshButton.addEventListener('click', renderGallery);
 gallerySortSelect.addEventListener('change', renderGallery);
-
 
 // --- Initial Setup ---
 function initializeApp() {
@@ -1347,7 +1347,6 @@ function configureAttributionLink() {
         link.style.boxShadow = '0 2px 5px rgba(0, 0, 0, 0.2)';
      };
 }
-
 
 // --- Run Initialization ---
 // Use DOMContentLoaded to ensure all elements are available

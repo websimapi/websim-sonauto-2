@@ -2,8 +2,11 @@
  * Configuration settings for the Sonauto API Showcase frontend (Direct API).
  */
 
-/* @tweakable Base URL for the Sonauto API */
+/* @tweakable Base URL for the Sonauto API. Note: Direct browser calls may fail due to CORS. A proxy might be needed. */
 export const SONAUTO_API_BASE_URL = "https://api.sonauto.ai/v1";
+
+/* @tweakable Optional URL for a CORS proxy server. If set, API calls will be routed through this proxy. Example: '/api/proxy' or 'https://my-cors-proxy.com'. Leave empty to call Sonauto API directly. */
+export const PROXY_URL = "";
 
 /* @tweakable Default value for prompt_strength parameter */
 export const DEFAULT_PROMPT_STRENGTH = 2.3;
