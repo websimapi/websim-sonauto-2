@@ -5,8 +5,16 @@
 /* @tweakable Base URL for the Sonauto API. Note: Direct browser calls may fail due to CORS. A proxy might be needed. */
 export const SONAUTO_API_BASE_URL = "https://api.sonauto.ai/v1";
 
-/* @tweakable Optional URL for a CORS proxy server. If set, API calls will be routed through this proxy. Example: '/api/proxy' or 'https://my-cors-proxy.com'. Leave empty to call Sonauto API directly. */
-export const PROXY_URL = "";
+/* @tweakable Deprecated: Use PROXY_URLS instead. Optional URL for a CORS proxy server. If set, API calls will be routed through this proxy. */
+export const PROXY_URL = ""; // Kept for potential reference but logic prioritizes PROXY_URLS
+
+/* @tweakable Array of CORS proxy server URLs. The system will try these in order if direct calls fail. Leave empty [] to disable proxies. Add more URLs for fallback. Example: ['/api/proxy1', 'https://cors-anywhere.herokuapp.com/'] */
+export const PROXY_URLS = [
+    // Add your proxy URLs here. They will be tried in order.
+    // e.g., "/api/cors-proxy", // If you set up a local proxy endpoint
+    // e.g., "https://corsproxy.io/?", // Public proxy, use with caution & check terms
+    // e.g., "https://proxy.example.com/" // Your own deployed proxy
+];
 
 /* @tweakable Default value for prompt_strength parameter */
 export const DEFAULT_PROMPT_STRENGTH = 2.3;
