@@ -18,17 +18,15 @@
 <body>
     <div class="container">
         <h1>Sonauto API Showcase (WebSocket)</h1>
-        <p>This webpage provides a frontend UI to interact with the Sonauto API via a local WebSocket proxy backend. Download the backend, run it, then use this interface.</p>
 
         <section id="authentication">
             <h2>Authentication</h2>
             <label for="api-key">API Key:</label>
             <input type="password" id="api-key" placeholder="your_api_key_here">
-            <p>Enter your Sonauto API key. It will be sent securely to your local backend proxy via WebSocket for each request.</p>
         </section>
 
         <section id="generation">
-            <h2>Generation Endpoints (via WebSocket)</h2>
+            <h2>Generation Endpoints</h2>
 
             <div class="tabs">
                 <button class="tab-button active" data-target="generate-tab">Generate</button>
@@ -37,8 +35,7 @@
             </div>
 
             <div id="generate-tab" class="tab-content active">
-                <h3>POST /generations (via WebSocket)</h3>
-                <p>Generate a new song. Request sent via WebSocket to your local proxy.</p>
+                <h3>Generate Song</h3>
                 <form id="generate-form">
                     <label for="generate-tags">Tags (comma-separated):</label>
                     <input type="text" id="generate-tags" placeholder="rock, energetic">
@@ -58,7 +55,7 @@
                     <label for="generate-seed">Seed (optional):</label>
                     <input type="number" id="generate-seed">
 
-                    <label for="generate-webhook-url">Webhook URL (optional, less needed with WebSocket):</label>
+                    <label for="generate-webhook-url">Webhook URL (optional):</label>
                     <input type="url" id="generate-webhook-url">
 
                     <label for="generate-num-songs">Number of Songs:</label>
@@ -76,7 +73,7 @@
                         <option value="m4a">m4a (aac)</option>
                     </select>
 
-                    <label for="generate-output-bit-rate">Output Bit Rate (kbps, for mp3/m4a, optional):</label>
+                    <label for="generate-output-bit-rate">Output Bit Rate (kbps, mp3/m4a, optional):</label>
                     <select id="generate-output-bit-rate" disabled>
                         <option value="">Default</option>
                         <option value="128">128</option>
@@ -87,13 +84,6 @@
 
                     <button type="submit">Generate Song</button>
                 </form>
-                <div class="code-samples">
-                    <h4>Backend API Call Reference (Python/cURL)</h4>
-                    <pre><code class="language-python"># Backend proxy makes this call:
-# requests.post("https://api.sonauto.ai/v1/generations", ...)</code></pre>
-                    <pre><code class="language-bash"># Backend proxy makes this call:
-# curl -X POST https://api.sonauto.ai/v1/generations ...</code></pre>
-                </div>
                 <div class="response-output" id="generate-response">
                     <h4>Response / Status:</h4>
                     <pre><code>{}</code></pre>
@@ -101,8 +91,7 @@
             </div>
 
             <div id="extend-tab" class="tab-content">
-                <h3>POST /generations/extend (via WebSocket)</h3>
-                <p>Extend an existing song. Audio files are sent as Base64 via WebSocket if uploaded.</p>
+                <h3>Extend Song</h3>
                 <form id="extend-form">
                     <label for="extend-audio-source">Audio Source:</label>
                     <select id="extend-audio-source">
@@ -129,7 +118,7 @@
                     <input type="number" id="extend-prompt-strength" value="2.3" step="0.1">
                     <label for="extend-seed">Seed (optional):</label>
                     <input type="number" id="extend-seed">
-                    <label for="extend-webhook-url">Webhook URL (optional, less needed with WebSocket):</label>
+                    <label for="extend-webhook-url">Webhook URL (optional):</label>
                     <input type="url" id="extend-webhook-url">
                     <label for="extend-num-songs">Number of Songs:</label>
                     <select id="extend-num-songs">
@@ -144,7 +133,7 @@
                         <option value="wav">wav</option>
                         <option value="m4a">m4a (aac)</option>
                     </select>
-                    <label for="extend-output-bit-rate">Output Bit Rate (kbps, for mp3/m4a, optional):</label>
+                    <label for="extend-output-bit-rate">Output Bit Rate (kbps, mp3/m4a, optional):</label>
                     <select id="extend-output-bit-rate" disabled>
                         <option value="">Default</option>
                         <option value="128">128</option>
@@ -163,13 +152,6 @@
                     <input type="number" id="extend-crop-duration" step="0.1" min="0" value="0.0">
                     <button type="submit">Extend Song</button>
                 </form>
-                <div class="code-samples">
-                    <h4>Backend API Call Reference (Python/cURL)</h4>
-                    <pre><code class="language-python"># Backend proxy makes this call:
-# requests.post("https://api.sonauto.ai/v1/generations/extend", ...)</code></pre>
-                    <pre><code class="language-bash"># Backend proxy makes this call:
-# curl -X POST https://api.sonauto.ai/v1/generations/extend ...</code></pre>
-                </div>
                 <div class="response-output" id="extend-response">
                     <h4>Response / Status:</h4>
                     <pre><code>{}</code></pre>
@@ -177,8 +159,7 @@
             </div>
 
             <div id="inpaint-tab" class="tab-content">
-                <h3>POST /generations/inpaint (via WebSocket)</h3>
-                <p>Replace sections of an existing audio. Audio files sent via WebSocket if uploaded.</p>
+                <h3>Inpaint Section</h3>
                 <form id="inpaint-form">
                     <label for="inpaint-audio-source">Audio Source:</label>
                     <select id="inpaint-audio-source">
@@ -205,7 +186,7 @@
                     <input type="number" id="inpaint-prompt-strength" value="2.3" step="0.1">
                     <label for="inpaint-seed">Seed (optional):</label>
                     <input type="number" id="inpaint-seed">
-                    <label for="inpaint-webhook-url">Webhook URL (optional, less needed with WebSocket):</label>
+                    <label for="inpaint-webhook-url">Webhook URL (optional):</label>
                     <input type="url" id="inpaint-webhook-url">
                     <label for="inpaint-num-songs">Number of Songs:</label>
                     <select id="inpaint-num-songs">
@@ -220,7 +201,7 @@
                         <option value="wav">wav</option>
                         <option value="m4a">m4a (aac)</option>
                     </select>
-                    <label for="inpaint-output-bit-rate">Output Bit Rate (kbps, for mp3/m4a, optional):</label>
+                    <label for="inpaint-output-bit-rate">Output Bit Rate (kbps, mp3/m4a, optional):</label>
                     <select id="inpaint-output-bit-rate" disabled>
                         <option value="">Default</option>
                         <option value="128">128</option>
@@ -236,13 +217,6 @@
                     <input type="checkbox" id="inpaint-selection-crop">
                     <button type="submit">Inpaint Section</button>
                 </form>
-                <div class="code-samples">
-                    <h4>Backend API Call Reference (Python/cURL)</h4>
-                    <pre><code class="language-python"># Backend proxy makes this call:
-# requests.post("https://api.sonauto.ai/v1/generations/inpaint", ...)</code></pre>
-                    <pre><code class="language-bash"># Backend proxy makes this call:
-# curl -X POST https://api.sonauto.ai/v1/generations/inpaint ...</code></pre>
-                </div>
                 <div class="response-output" id="inpaint-response">
                     <h4>Response / Status:</h4>
                     <pre><code>{}</code></pre>
@@ -251,8 +225,7 @@
         </section>
 
         <section id="status">
-            <h2>Get Generation Status (Updates via WebSocket)</h2>
-            <p>Enter a Task ID to receive real-time status updates from the backend via WebSocket.</p>
+            <h2>Generation Status</h2>
             <form id="status-form">
                 <label for="status-task-id">Task ID:</label>
                 <input type="text" id="status-task-id" required placeholder="task_id_from_response">
@@ -269,8 +242,7 @@
 
         <section id="gallery">
             <h2 id="gallery-title">Sonauto Generated Music Gallery</h2>
-            <p>Browse and play songs generated by the community. When you generate a song, it will automatically be added to the gallery.</p>
-            
+
             <div class="gallery-filters">
                 <button id="gallery-refresh" class="gallery-button">Refresh Gallery</button>
                 <select id="gallery-sort">
@@ -279,29 +251,31 @@
                     <option value="most-liked">Most Liked</option>
                 </select>
             </div>
-            
+
             <div id="gallery-songs" class="gallery-container">
                 <!-- Songs will be loaded here -->
-                <div class="gallery-loading">Loading songs from database...</div>
+                <div class="gallery-loading">Loading songs...</div>
             </div>
         </section>
 
         <section id="download-backend">
-            <h2>Download Backend Proxy (WebSocket Enabled)</h2>
-            <p>Download the Python WebSocket backend code as a .zip file. You'll need Python and pip.</p>
+            <h2>Backend Proxy</h2>
             <button id="download-backend-button">Download Backend (.zip)</button>
-            <div class="instructions">
-                <h4>Instructions:</h4>
-                <ol>
-                    <li>Download and unzip the backend code.</li>
-                    <li>Open a terminal or command prompt in the unzipped folder.</li>
-                    <li>Create & activate virtual env: <code>python -m venv venv && source venv/bin/activate</code> (or <code>venv\Scripts\activate</code> on Windows)</li>
-                    <li>Install dependencies: <code>pip install -r requirements.txt</code></li>
-                    <li>Run the backend server: <code>python app.py</code></li>
-                    <li>The backend will run locally (usually at <code>ws://127.0.0.1:5000</code>). Ensure <code>WEBSOCKET_URL</code> in <code>config.js</code> matches.</li>
-                    <li>Use this webpage (served from local files or http server) to interact with your local backend.</li>
-                </ol>
-            </div>
+            <details class="instructions-details">
+                <summary>Backend Setup Instructions</summary>
+                <div class="instructions">
+                    <h4>Instructions:</h4>
+                    <ol>
+                        <li>Download and unzip the backend code.</li>
+                        <li>Open a terminal or command prompt in the unzipped folder.</li>
+                        <li>Create & activate virtual env: <code>python -m venv venv && source venv/bin/activate</code> (or <code>venv\Scripts\activate</code> on Windows)</li>
+                        <li>Install dependencies: <code>pip install -r requirements.txt</code></li>
+                        <li>Run the backend server: <code>python app.py</code></li>
+                        <li>The backend will run locally (usually at <code>ws://127.0.0.1:5000</code>). Ensure <code>WEBSOCKET_URL</code> in <code>config.js</code> matches.</li>
+                        <li>Use this webpage (served from local files or http server) to interact with your local backend.</li>
+                    </ol>
+                </div>
+            </details>
         </section>
     </div>
 

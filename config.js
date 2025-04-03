@@ -11,7 +11,6 @@ export const WEBSOCKET_URL = "ws://127.0.0.1:5000"; // Default to local proxy We
 /* @tweakable Default value for prompt_strength parameter */
 export const DEFAULT_PROMPT_STRENGTH = 2.3;
 
-// Add other tweakable constants as needed
 /* @tweakable Default number of songs to generate */
 export const DEFAULT_NUM_SONGS = 1;
 
@@ -22,7 +21,7 @@ export const DEFAULT_OUTPUT_FORMAT = 'ogg';
 export const STATUS_POLL_INTERVAL = 5000; // 5 seconds - Note: This now primarily affects the backend polling
 
 /* @tweakable Title to display for the gallery section */
-export const GALLERY_TITLE = "Sonauto Generated Music Gallery";
+export const GALLERY_TITLE = "Generated Music Gallery"; /* @tweakable Simplified title */
 
 /* @tweakable Max number of songs to display in the gallery */
 export const GALLERY_MAX_DISPLAY = 20;
@@ -122,3 +121,9 @@ export const STORE_PROMPT_DATA = true;
 
 /* @tweakable What prompt data to include in database entries */
 export const PROMPT_DATA_FIELDS = ["tags", "prompt", "lyrics", "instrumental", "prompt_strength", "seed"];
+
+/* @tweakable Text shown while gallery songs are loading */
+export const GALLERY_LOADING_TEXT = "Loading songs...";
+
+/* @tweakable Text shown in gallery when no songs are available */
+export const GALLERY_EMPTY_TEXT = "No songs generated yet.";

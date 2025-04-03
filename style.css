@@ -169,10 +169,12 @@ pre code {
 }
 
 .code-samples {
+    display: none;
     margin-top: 25px;
     border-top: 1px dashed #ccc;
     padding-top: 20px;
 }
+
 .code-samples h4 {
      margin-top: 0;
      margin-bottom: 10px;
@@ -360,7 +362,7 @@ audio {
 }
 
 #download-backend .instructions {
-    margin-top: 20px;
+    margin-top: 10px;
     padding: 15px;
     background-color: #e9ecef;
     border: 1px solid #ced4da;
@@ -374,6 +376,23 @@ audio {
 
 #download-backend .instructions ol {
     padding-left: 20px;
+}
+
+#download-backend .instructions-details summary {
+    cursor: pointer;
+    font-weight: bold;
+    margin-bottom: 10px;
+    color: #5a4fcf;
+    display: inline-block;
+    padding: 5px 10px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+}
+#download-backend .instructions-details summary:hover {
+    border-color: #ccc;
+}
+#download-backend .instructions-details {
+    margin-top: 15px;
 }
 
 /* Modal for detailed view */
